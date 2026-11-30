@@ -92,13 +92,15 @@ def test_the_control_the_order_pattern_would_catch_one():
     assert not ORDER_PATHS.search('/api/v5/market/books')
 
 
-def test_the_web_app_has_no_route_that_writes_yet():
+def test_the_web_app_writes_only_the_desks_own_commands():
     tree = ast.parse((PKG / 'webapp.py').read_text())
-    methods = [d.func.attr for node in ast.walk(tree)
-               if isinstance(node, ast.FunctionDef)
-               for d in node.decorator_list
-               if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)]
-    assert methods and set(methods) == {'get'}
+    posts = sorted(d.args[0].value for node in ast.walk(tree)
+                   if isinstance(node, ast.FunctionDef)
+                   for d in node.decorator_list
+                   if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
+                   and d.func.attr == 'post')
+    assert posts == ['/api/enter', '/api/exit', '/api/kill', '/api/mode', '/api/trend']
+    assert 'okx_api' not in (PKG / 'webapp.py').read_text()
 
 
 def _tracked():
@@ -117,7 +119,8 @@ def test_env_example_holds_placeholders_only():
     for line in (ROOT / '.env.example').read_text().splitlines():
         if line.strip() and not line.startswith('#') and '=' in line:
             key, value = line.split('=', 1)
-            assert key == 'CARRY_PORT' or value == '', f'{key} has a value'
+            assert key in ('CARRY_PORT', 'OKX_DEMO_MODE', 'PAPER_START') or value == '', \
+                f'{key} has a value'
 
 
 SECRET_SHAPES = re.compile(
@@ -138,3 +141,19 @@ def test_no_credential_is_written_into_code_or_config():
 def test_the_secret_pattern_catches_a_password_in_a_url():
     assert SECRET_SHAPES.search('postgresql://carry_reader:hunter2@host:5432/db')
     assert not SECRET_SHAPES.search('postgresql://carry_reader.<ref>:<password>@<host>')
+
+
+def test_telegram_sends_only_to_allowed_ids_and_never_logs_its_token(monkeypatch, caplog):
+    from carrydesk import telegram
+    sent = []
+    monkeypatch.setattr(telegram, '_post', lambda token, chat, text: sent.append((chat, text)))
+    monkeypatch.setattr(telegram.threading, 'Thread',
+                        lambda target, args, daemon: type('T', (), {'start': lambda self: target(*args)})())
+    assert telegram.alert_sink({'TELEGRAM_BOT_TOKEN': 'x'}) is None        # no allowed ids: no bot
+    sink = telegram.alert_sink({'TELEGRAM_BOT_TOKEN': 'secret123', 'TELEGRAM_ALLOWED_USERS': '42, abc'})
+    sink('entry', 'BTC: buying')
+    sink('startup sweep', 'quiet')                                        # not loud: stays on the desk
+    assert sent == [('42', 'Nexus Carry · entry\nBTC: buying')]
+    src = (PKG / 'telegram.py').read_text()
+    assert 'log.warning(\'telegram send failed: %s\', type(e).__name__)' in src
+    assert 'secret123' not in caplog.text

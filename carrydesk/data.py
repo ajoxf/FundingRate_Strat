@@ -9,7 +9,7 @@ def _ms(ts):
     return int(ts.replace(tzinfo=ts.tzinfo or timezone.utc).timestamp() * 1000)
 
 
-def load(url, coins=None):
+def load(url, coins=None, since_ms=None):
     """{coin: {'hourly': {close_ms: {'spot','perp','index','mark'}},
                'real': [(settle_ms, rate)], 'swap_id', 'traded'}}.
     Candles are keyed by their CLOSE time (open + 1 hour), the moment the
@@ -25,7 +25,8 @@ def load(url, coins=None):
             for name, inst in series:
                 cur.execute("""select ts, c from recorder.candle
                                where inst_id = %s and series = %s and bar = '1H'
-                               and confirmed order by ts""", (inst, name))
+                               and confirmed and ts >= to_timestamp(%s / 1000.0)
+                               order by ts""", (inst, name, since_ms or 0))
                 for ts, c in cur.fetchall():
                     hourly.setdefault(_ms(ts) + HOUR_MS, {})[name] = float(c)
             cur.execute("""select funding_time, funding_rate from recorder.funding

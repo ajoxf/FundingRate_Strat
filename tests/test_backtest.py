@@ -189,3 +189,19 @@ def test_walking_the_book_prices_the_size_and_a_thin_book_is_unmeasured():
     assert walk(levels, 100, 99.5) == pytest.approx(0.5 / 99.5 * 1e4)
     assert walk(levels, 150, 99.5) == pytest.approx((100 * 0.5 + 50 * 1.5) / 99.5 / 150 * 1e4)
     assert walk(levels, 1000, 99.5) is None
+
+
+def test_paper_is_the_backtest_run_forward_on_real_funding_only():
+    from carrydesk import paper
+    data, a, b = market(days=120, rate=0.0001, basis_path=lambda h: 20 * math.sin(h / 9))
+    raw = {c: {'hourly': d['hourly'], 'real': [(t, r) for t, r, _ in d['funding']]}
+           for c, d in data.items()}
+    start = a + 100 * DAY
+    p = paper.run(raw, start, 50_000)
+    same = bt.simulate(paper.paper_data(raw, start - 90 * DAY) | {
+        c: {'hourly': {t: v for t, v in raw[c]['hourly'].items() if t >= start - 90 * DAY},
+            'funding': [(t, r, 'real') for t, r in raw[c]['real'] if t >= start]}
+        for c in raw}, start, b, 50_000, CarryConfig(), TrendConfig())
+    assert p['days'][-1]['equity'] == pytest.approx(same['rows'][-1]['equity'])
+    assert p['estimate_used'] is False
+    assert sum(d['funding'] for d in p['days']) > 0

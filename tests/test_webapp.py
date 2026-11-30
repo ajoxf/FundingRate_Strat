@@ -67,3 +67,35 @@ def test_the_page_loads():
     page = app.test_client().get('/')
     assert page.status_code == 200
     assert b'ladder.css' in page.data and b'carry.css' in page.data
+
+
+class FakeDesk:
+    def __init__(self):
+        self.calls = []
+
+    def status(self):
+        return {'modes': {'BTC': 'OFF'}}
+
+    def set_mode(self, coin, mode, confirm=None):
+        self.calls.append(('mode', coin, mode, confirm))
+        return (confirm == f'LIVE {coin}' or mode != 'LIVE'), 'checked by the coordinator'
+
+    def kill(self, why):
+        self.calls.append(('kill', why))
+
+
+def test_live_goes_through_the_coordinators_check_and_its_refusal_comes_back():
+    desk = FakeDesk()
+    c = create_app(FakeStore(None), clock=lambda: NOW, desk=desk).test_client()
+    r = c.post('/api/mode', json={'coin': 'BTC', 'mode': 'LIVE'})
+    assert r.status_code == 409 and r.get_json()['ok'] is False
+    r = c.post('/api/mode', json={'coin': 'BTC', 'mode': 'LIVE', 'confirm': 'LIVE BTC'})
+    assert r.status_code == 200
+    assert desk.calls[-1] == ('mode', 'BTC', 'LIVE', 'LIVE BTC')
+
+
+def test_without_a_key_the_desk_reads_and_refuses_commands_plainly():
+    c = create_app(FakeStore(None), clock=lambda: NOW).test_client()
+    assert c.get('/api/desk').get_json()['connected'] is False
+    r = c.post('/api/kill')
+    assert r.status_code == 409 and 'no OKX key' in r.get_json()['message']
