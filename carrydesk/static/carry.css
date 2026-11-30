@@ -107,3 +107,20 @@
 .carry-exchanges .ready-ok,.carry-exchanges .ready-no{font-size:14px;padding:8px}
 .carry-exchanges .note{font-size:12px;line-height:1.5}
 .carry-exchanges .xresult td{font-size:13px}
+/* Funding tracker in the coin window */
+.fund-row{display:flex;align-items:baseline;gap:6px;margin:2px 0 4px}
+.fund-big{font:700 18px var(--mono)}
+.fund-big.pos{color:#1b6b30}.fund-big.neg{color:#a02722}
+.pbar{position:relative;height:16px;background:#e6e6e6;border:1px solid #bbb;margin:3px 0}
+.pbar i{position:absolute;left:0;top:0;bottom:0;background:#5a9bd8}
+.pbar.back i{background:#1b7a35}
+.pbar span{position:relative;font:700 10px var(--font);padding-left:6px;line-height:16px;color:#1c1c1c}
+.market-grid .fund-tab td{font-size:11px}
+/* Settings window */
+.sgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 18px;padding:4px 2px}
+.sf label{font:700 12px var(--font)}
+.sin{display:flex;align-items:center;gap:6px;margin:2px 0}
+.sin input{font:14px var(--mono);width:110px;height:28px;box-sizing:border-box;padding:2px 6px;text-align:right}
+.sf .hint{font:11px var(--font);color:#666;white-space:normal}
+.offtag{background:#6a6a6a;color:#fff;font:700 9px var(--font);padding:1px 4px;border-radius:2px}
+.carry-settings .btnrow .b{font-size:13px;padding:6px 14px}

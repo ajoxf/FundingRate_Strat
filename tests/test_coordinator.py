@@ -162,3 +162,29 @@ def test_live_is_refused_on_an_account_holding_a_short_it_did_not_open_and_says_
     ok, why = co.set_mode('BTC', LIVE, 'LIVE BTC')
     assert not ok and 'BTC-USDT-SWAP' in why and 'did not open' in why
     assert sim.positions['BTC-USDT-SWAP']['pos'] == pytest.approx(-5)   # never touched
+
+
+def test_the_funding_tracker_shows_what_okx_actually_paid_and_charged():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    co.tick()
+    for _ in range(3):
+        for o in live_orders(sim):
+            sim.fill_resting(o['ordId'])
+        co.tick()
+    assert co.funding_view('ETH') is None                       # nothing held: no tracker
+    f = co.funding_view('BTC')
+    ct = co.book.contracts('BTC')
+    mid = sim.mid['BTC-USDT-SWAP']
+    assert f['notional'] == pytest.approx(ct * 0.01 * mid, rel=1e-3)
+    assert f['expected_next'] == pytest.approx(0.00005 * f['notional'], rel=1e-3)
+    assert f['received'] == pytest.approx(0.0) and f['settlements'] == 0
+    assert f['fees'] > 0 and f['net'] == pytest.approx(-f['fees'])
+    paid = sim.settle_funding('BTC-USDT-SWAP', 0.0001)          # OKX settles
+    co._records['at'] = -1e18
+    co.tick()
+    f = co.funding_view('BTC')
+    assert f['received'] == pytest.approx(paid) and f['settlements'] == 1
+    assert f['net'] == pytest.approx(paid - f['fees'])
+    assert 0 < f['fees_back_frac'] < 1
+    assert co.status()['funding']['BTC']['received'] == pytest.approx(paid)

@@ -81,6 +81,27 @@ At the bottom right:
 
 While a coin is LIVE, **you cannot enter it manually**. You can always close it.
 
+## While in a position: the funding tracker
+
+Each coin window shows, while it holds a position:
+- **The next payment:** e.g. "+$0.09 expected at 16:00 UTC · in 6h 40m". It is OKX's current-period rate times the value of the short. OKX can still change the rate until the settlement.
+- **A progress bar** through the current funding period (8 hours on BTC and ETH).
+- **Rate now**, also shown as a yearly rate, and the **value of the short**.
+- **Received since entry:** the funding OKX actually paid, from OKX's own account statement, and how many settlements it came from.
+- **Fees paid:** from OKX's own fill records.
+- **Net so far:** funding received minus fees.
+- **A second bar** showing how much of the entry fees funding has earned back, and about how many days are left.
+
+## The Settings window
+
+Every setting the desk trades by is on the **Settings** button on the taskbar, with what each one does and its approved default:
+- **Carry:** size per coin; the exit, rebalance and size-scaling rules (OFF).
+- **Execution:** slices, the 5-second leg cap, slice timeout, how often to follow the bid, re-hedge (OFF).
+- **Trend sleeve:** look-back, size, volatility window.
+- **Risk:** drawdown limit, daily loss limit, what counts as mostly basis, stale prices, and the margin alert and close levels (OFF).
+
+**Save settings** restarts the desk with every coin OFF and is refused while anything is LIVE. **Back to approved defaults** restores the values agreed so far. API keys stay on the **Exchanges** window.
+
 ## A normal day
 
 1. **Glance at the badges.** Recorder green, no red banner, and the LIVE badge shows what you expect.

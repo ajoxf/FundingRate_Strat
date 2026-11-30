@@ -63,6 +63,7 @@ class Coordinator:
         self._clock_offset = None
         self._transfers = None
         self._judged_on = {}
+        self._records = {'at': -1e18, 'bills': None, 'fills': None}
 
     # -- alerts ---------------------------------------------------------------
 
@@ -172,6 +173,8 @@ class Coordinator:
             if not self.executor.start_enter(coin, spot, perp, usd / b['ask']):
                 return False, f'{coin} has an order in flight'
             self.book.put(f'manual:{coin}', '1')
+            if self.book.spot(coin) <= 0:
+                self.book.put(f'entry_ts:{coin}', self.clock())
             return True, f'entering ${usd:,.0f} of {coin} carry'
 
     def manual_exit(self, coin, urgent=False):
@@ -210,6 +213,8 @@ class Coordinator:
                 self._last['reconcile'] = now
                 self.reconciler.run()
             self._check_risk(now)
+            if any(self.book.contracts(c) > 0 for c in self.pairs):
+                self._read_records(now)
             for coin in self.pairs:
                 self._decide(coin, now)
             self._trend(now)
@@ -316,6 +321,7 @@ class Coordinator:
         delta_usd = (d.target - held) * equity
         if delta_usd > 0:
             if self.book.spot(coin) <= 0:
+                self.book.put(f'entry_ts:{coin}', self.clock())
                 p = self.market[coin]['perp']
                 self.book.put(f'entry_basis:{coin}',
                               ((p['bid'] + p['ask']) / 2) / ((s['bid'] + s['ask']) / 2) - 1)
@@ -358,6 +364,66 @@ class Coordinator:
 
     # -- what the screen shows -------------------------------------------------
 
+    RECORDS_SEC = 60
+
+    def _read_records(self, now):
+        """Funding bills and our fills from OKX, at most once a minute."""
+        if now - self._records['at'] < self.RECORDS_SEC:
+            return
+        self._records['at'] = now
+        bills, fills = self.broker.funding_bills(), self.broker.fills()
+        if bills is not None:
+            self._records['bills'] = bills
+        if fills is not None:
+            self._records['fills'] = fills
+
+    def funding_view(self, coin, now=None):
+        """What this position earns: the current funding period (expected
+        payment, time left) and, since entry, the funding OKX actually paid
+        and the fees OKX actually charged. None when nothing is held."""
+        now = self.clock() if now is None else now
+        ct = self.book.contracts(coin)
+        spot_id, perp_id = self.pairs[coin]
+        m = self.market.get(coin, {})
+        f, p, s = m.get('funding'), m.get('perp'), m.get('spot')
+        meta = self.broker.meta(perp_id)
+        if ct <= 0 or not f or not p or not meta:
+            return None
+        mid = (p['bid'] + p['ask']) / 2
+        notional = ct * meta['ct_val'] * mid
+        interval = (f['next_ms'] - f['prev_ms']) / 1000 if f.get('prev_ms') else None
+        elapsed = (now - f['prev_ms'] / 1000) if f.get('prev_ms') else None
+        since = float(self.book.get(f'entry_ts:{coin}') or 0) * 1000
+        bills, fills = self._records['bills'], self._records['fills']
+        received = n = None
+        if bills is not None:
+            mine = [b for b in bills if b.get('instId') == perp_id and int(b.get('ts', 0)) >= since]
+            received = sum(float(b.get('balChg') or b.get('pnl') or 0) for b in mine)
+            n = len(mine)
+        fees = None
+        if fills is not None and s:
+            spot_mid = (s['bid'] + s['ask']) / 2
+            fees = 0.0
+            for x in fills:
+                if x.get('instId') not in (spot_id, perp_id) or int(x.get('ts', 0)) < since:
+                    continue
+                fee = -float(x.get('fee') or 0)            # OKX: negative = paid
+                fees += fee * spot_mid if x.get('feeCcy') == coin else fee
+        per_settlement = f['rate'] * notional              # short receives positive funding
+        per_year = (365 * 24 * 3600 / interval) if interval else None
+        return {
+            'rate': f['rate'], 'annual': f['rate'] * per_year if per_year else None,
+            'notional': notional, 'expected_next': per_settlement,
+            'next_ms': f['next_ms'], 'interval_sec': interval,
+            'elapsed_frac': (min(1.0, max(0.0, elapsed / interval)) if interval and elapsed is not None else None),
+            'received': received, 'settlements': n, 'fees': fees,
+            'net': (received - fees) if received is not None and fees is not None else None,
+            'fees_back_frac': (min(1.0, max(0.0, received / fees)) if received is not None and fees else None),
+            'days_to_fees_back': ((fees - received) / (per_settlement * 86400 / interval)
+                                  if fees is not None and received is not None and per_settlement > 0
+                                  and interval and fees > received else 0.0 if fees is not None else None),
+        }
+
     def _order_view(self, coin, w):
         """The work in flight on one coin, as the trader should see it."""
         o = w.order or {}
@@ -379,4 +445,5 @@ class Coordinator:
                 'orders': {c: self._order_view(c, w) for c, w in self.executor.works.items()
                            if w.state == 'working'},
                 'signals': self.signals[-50:], 'alerts': self._alerts[-50:],
+                'funding': {c: self.funding_view(c) for c in self.pairs},
             }

@@ -50,6 +50,7 @@
     { id: 'risk', title: 'Risk · account (carry + trend)', left: 944, top: 30, w: 448 },
     { id: 'paper', title: 'Paper book (Phase 3)', left: 944, top: 300, w: 448 },
     { id: 'trend', title: 'Trend sleeve · 28-day · 0.15x', left: 8, top: 470, w: 460 },
+    { id: 'settings', title: 'Settings — how the desk trades', left: 60, top: 40, w: 1260, hidden: true },
     { id: 'exchanges', title: 'Exchanges — accounts, recorder, alerts', left: 60, top: 40, w: 1260, hidden: true },
     { id: 'market', title: 'Funding & basis', left: 8, top: 30, hidden: true },
     { id: 'recorder', title: 'Recorder', left: 8, top: 330, hidden: true },
@@ -152,6 +153,7 @@
     });
     el('tidy').addEventListener('click', tidy);
     el('open-exchanges').addEventListener('click', openExchanges);
+    el('open-settings').addEventListener('click', openSettings);
     zoomAt = setZoom(zoomAt);
     el('zoom-out').addEventListener('click', function () { zoomAt = setZoom(zoomAt - 1); });
     el('zoom-in').addEventListener('click', function () { zoomAt = setZoom(zoomAt + 1); });
@@ -350,6 +352,7 @@
              '<tr><td class="l">Why</td><td colspan="2">' + esc(sig.reason) + '</td></tr>'
            : '<tr><td class="l" colspan="3">No decision yet: switch to SIGNALS or LIVE.</td></tr>') +
       '</tbody></table></div>';
+    html += fundingSection(st, coin);
     html += '<div class="sec"><h4>Held by this desk</h4><table><tbody>' +
       '<tr><td class="l">Spot</td><td class="mini">' + num(h.spot, 6) + ' ' + coin + '</td></tr>' +
       '<tr><td class="l">Perp short</td><td class="mini">' + num(h.contracts, 2) + ' contracts</td></tr>' +
@@ -360,6 +363,37 @@
       '<span class="b red" data-act="exit">Close both legs</span>' +
       '<span class="b dark" data-act="exit-now">Close at market</span></div>';
     g.innerHTML = html;
+  }
+
+  function money(v, d) { return dash(v) ? '—' : (v < 0 ? '−$' : '+$') + num(Math.abs(v), d === undefined ? 2 : d); }
+
+  function fundingSection(st, coin) {
+    var f = (st.funding || {})[coin];
+    if (!f) return '';
+    var now = Date.now();
+    var left = Math.max(0, f.next_ms - now) / 1000;
+    var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60);
+    var at = new Date(f.next_ms).toISOString().substr(11, 5) + ' UTC';
+    var pctDone = dash(f.elapsed_frac) ? 0 : f.elapsed_frac * 100;
+    var back = dash(f.fees_back_frac) ? 0 : f.fees_back_frac * 100;
+    return '<div class="sec fund"><h4>Funding — what this position earns</h4>' +
+      '<div class="fund-row"><span class="fund-big ' + (f.expected_next >= 0 ? 'pos' : 'neg') + '">' +
+        money(f.expected_next) + '</span><span class="hint"> expected at ' + at + ' · in ' + h + 'h ' + m + 'm</span></div>' +
+      '<div class="pbar" title="This funding period: time elapsed"><i style="width:' + pctDone.toFixed(1) + '%"></i>' +
+        '<span>' + pctDone.toFixed(0) + '% of this ' + (f.interval_sec ? Math.round(f.interval_sec / 3600) + 'h' : '') + ' period</span></div>' +
+      '<table class="fund-tab"><tbody>' +
+      '<tr><td class="l">Rate now (current period)</td><td>' + pct(f.rate, 4) + ' · ' + pct(f.annual, 1) + ' a year</td></tr>' +
+      '<tr><td class="l">On a short worth</td><td>' + usd(f.notional) + '</td></tr>' +
+      '<tr><td class="l">Received since entry (OKX)</td><td class="' + (f.received >= 0 ? 'pos' : 'neg') + '">' + money(f.received) +
+        (dash(f.settlements) ? '' : ' · ' + f.settlements + ' settlement' + (f.settlements === 1 ? '' : 's')) + '</td></tr>' +
+      '<tr><td class="l">Fees paid (OKX fills)</td><td class="neg">' + money(dash(f.fees) ? null : -f.fees) + '</td></tr>' +
+      '<tr><td class="l"><b>Net so far</b></td><td class="' + (f.net >= 0 ? 'pos' : 'neg') + '"><b>' + money(f.net) + '</b></td></tr>' +
+      '</tbody></table>' +
+      '<div class="pbar back" title="Entry fees earned back by funding"><i style="width:' + back.toFixed(1) + '%"></i>' +
+        '<span>' + (back >= 100 ? 'fees earned back' : back.toFixed(0) + '% of the fees earned back' +
+          (f.days_to_fees_back ? ' · ~' + f.days_to_fees_back.toFixed(1) + ' days to go' : '')) + '</span></div>' +
+      '<div class="note">Funding is paid at each settlement, not continuously: the expected payment uses OKX\u2019s ' +
+        'current-period rate, which can still change until settlement.</div></div>';
   }
 
   function orderRow(st, coin) {
@@ -570,6 +604,57 @@
     g.innerHTML = html;
   }
 
+  function renderSettings(data) {
+    var g = grid('settings');
+    var groups = {};
+    data.fields.forEach(function (f) { (groups[f.group] = groups[f.group] || []).push(f); });
+    var html = '<div class="sec ' + (data.live ? 'ready-no' : 'ready-ok') + '">' + (data.live
+      ? '<b>A coin is LIVE:</b> turn every coin and the trend sleeve OFF to change settings.'
+      : 'Values marked <b>OFF</b> are not switched on. Saving restarts the desk with every coin OFF.') + '</div>';
+    Object.keys(groups).forEach(function (grp) {
+      html += '<div class="sec"><h4>' + esc(grp) + '</h4><div class="sgrid">';
+      groups[grp].forEach(function (f) {
+        var off = f.off_at_zero && Number(f.value) === 0;
+        html += '<div class="sf"><label>' + esc(f.label) + (off ? ' <span class="offtag">OFF</span>' : '') +
+          '</label><div class="sin"><input type="number" step="any" data-k="' + f.key + '" value="' + esc(f.value) +
+          '" min="' + f.lo + '" max="' + f.hi + '"><span class="hint">' + esc(f.unit) + '</span></div>' +
+          (f.help ? '<div class="hint">' + esc(f.help) + '</div>' : '') +
+          '<div class="hint">approved default: ' + esc(f.default) + (f.off_at_zero ? ' (0 = off)' : '') + '</div></div>';
+      });
+      html += '</div></div>';
+    });
+    html += '<div class="btnrow"><span class="b green" data-s="save">Save settings</span>' +
+      '<span class="b grey" data-s="defaults">Back to approved defaults</span><span class="sresult hint"></span></div>';
+    g.innerHTML = html;
+  }
+
+  function openSettings() {
+    toggle('settings', true);
+    var node = document.querySelector('[data-panel="settings"]');
+    if (!node.classList.contains('maximized')) maximise(node);
+    fetch('/api/desk-settings', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+      desk.settings = d; renderSettings(d);
+    });
+  }
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-s]');
+    if (!b) return;
+    var g = grid('settings');
+    if (b.dataset.s === 'defaults') {
+      (desk.settings.fields || []).forEach(function (f) {
+        var i = g.querySelector('[data-k="' + f.key + '"]');
+        if (i) i.value = f.default;
+      });
+      return;
+    }
+    var body = {};
+    g.querySelectorAll('[data-k]').forEach(function (i) { body[i.dataset.k] = i.value; });
+    fetch('/api/desk-settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { toast(j.message, !j.ok); g.querySelector('.sresult').textContent = j.message; if (j.ok) openSettings(); });
+  });
+
   function openExchanges() {
     toggle('exchanges', true);
     var node = document.querySelector('[data-panel="exchanges"]');
@@ -636,7 +721,7 @@
   }
 
   window.CarryDesk = { state: state, render: render, poll: poll, desk: desk, renderDesk: renderDesk,
-                       openExchanges: openExchanges };
+                       openExchanges: openExchanges, openSettings: openSettings };
   build();
   poll();
   pollDesk();

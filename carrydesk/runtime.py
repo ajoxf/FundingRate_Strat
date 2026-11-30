@@ -56,8 +56,12 @@ class Runtime:
                 self.problem = 'no OKX key saved: open Exchanges and add the carry sub-account'
                 return
             os.makedirs(self.book_dir, exist_ok=True)
+            from . import desksettings
+            cfg = desksettings.configs()
             self.desk = Coordinator(
-                CarryBroker(carry), Book(str(self.book_dir / 'carry_book.db')),
+                carry_cfg=cfg['carry'], risk_cfg=cfg['risk'], exec_cfg=cfg['exec'],
+                trend_cfg=cfg['trend'], rehedge=cfg['rehedge'],
+                broker=CarryBroker(carry), book=Book(str(self.book_dir / 'carry_book.db')),
                 trend_broker=CarryBroker(trend, prefix='ct') if trend else None,
                 trend_book=Book(str(self.book_dir / 'trend_book.db')) if trend else None,
                 alert=self.alert or alert_sink(self.env), clock=self.clock)

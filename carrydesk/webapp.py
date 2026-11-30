@@ -100,7 +100,9 @@ def create_app(store=None, clock=None, desk=None, paper=None, runtime=None):
             'now': t,
             'health': report,
             'market': market_rows(perps),
-            'next_settlement': health.next_settlement(perps, t),
+            # The desk's own coins only: a 4-hourly coin we merely record
+            # must not move the funding time the trader is shown.
+            'next_settlement': health.next_settlement([p for p in perps if p.get('traded')], t),
             'last_backfill': (snap or {}).get('last_backfill'),
         }))
 
@@ -187,6 +189,27 @@ def create_app(store=None, clock=None, desk=None, paper=None, runtime=None):
         body = request.get_json(force=True, silent=True) or {}
         try:
             settings.save(section, body)
+        except ValueError as e:
+            return jsonify({'ok': False, 'message': str(e)}), 400
+        return _answer(runtime.reload())
+
+    @app.get('/api/desk-settings')
+    def get_desk_settings():
+        from . import desksettings
+        return jsonify({'fields': desksettings.schema(),
+                        'live': bool(runtime and runtime.anything_live())})
+
+    @app.post('/api/desk-settings')
+    def save_desk_settings():
+        from . import desksettings
+        if runtime is None:
+            return jsonify({'ok': False, 'message': 'settings are saved by the running desk'}), 409
+        if runtime.anything_live():
+            return jsonify({'ok': False, 'message': 'turn every coin and the trend sleeve OFF '
+                                                    'before changing settings'}), 409
+        body = request.get_json(force=True, silent=True) or {}
+        try:
+            desksettings.save(body)
         except ValueError as e:
             return jsonify({'ok': False, 'message': str(e)}), 400
         return _answer(runtime.reload())
