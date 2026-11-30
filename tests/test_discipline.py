@@ -31,12 +31,59 @@ def _sources():
     yield from FUNC.rglob('*.ts')
 
 
-def test_nothing_in_phase_1_can_reach_an_order_or_move_money():
-    """Phase 1 records and shows. No module names a trade, transfer,
-    withdrawal or account-setting endpoint."""
+#: Only these name an order endpoint: the broker (the one module that
+#: imports okx_api) and the simulator that answers it in tests.
+ORDER_ENDPOINT_FILES = {'carrydesk/broker.py', 'carrydesk/carry_sim.py'}
+MONEY_PATHS = re.compile(r'/api/v5/(asset/transfer|asset/withdrawal|account/set-)')
+
+
+def test_only_the_broker_names_an_order_endpoint_and_nothing_moves_money():
     hits = [f'{p.relative_to(ROOT)}: {m.group(0)}'
-            for p in _sources() for m in ORDER_PATHS.finditer(p.read_text())]
+            for p in _sources() for m in ORDER_PATHS.finditer(p.read_text())
+            if str(p.relative_to(ROOT)) not in ORDER_ENDPOINT_FILES]
     assert hits == []
+    money = [str(p.relative_to(ROOT)) for p in _sources() if MONEY_PATHS.search(p.read_text())]
+    assert money == [], 'no transfer, withdrawal or account-setting call, ever'
+
+
+ORDER_VERBS = {'place', 'amend', 'cancel', 'sweep'}
+#: carryexec sends; the coordinator may only SWEEP our pendings at start
+#: and shutdown (a rule of the desk); the broker defines the verbs.
+MAY_CALL = {'carrydesk/carryexec.py': ORDER_VERBS,
+            'carrydesk/coordinator.py': {'sweep'},
+            'carrydesk/broker.py': ORDER_VERBS}
+
+
+def _verb_calls(path):
+    tree = ast.parse(path.read_text())
+    return {n.func.attr for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr in ORDER_VERBS}
+
+
+def test_only_the_executor_places_amends_or_cancels_an_order():
+    bad = {}
+    for p in PKG.rglob('*.py'):
+        rel = str(p.relative_to(ROOT))
+        extra = _verb_calls(p) - MAY_CALL.get(rel, set())
+        if extra:
+            bad[rel] = sorted(extra)
+    assert bad == {}
+
+
+def test_the_deciding_modules_cannot_even_import_the_broker():
+    for name in ('judge.py', 'backtest.py', 'perf.py', 'fundingmodel.py'):
+        tree = ast.parse((PKG / name).read_text())
+        imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+                    for a in n.names} | {n.module for n in ast.walk(tree)
+                                         if isinstance(n, ast.ImportFrom) and n.module}
+        assert not imported & {'broker', 'okx_api', 'carryexec', 'OKXClient', 'CarryBroker'}, name
+
+
+def test_the_verb_check_would_catch_a_stray_order(tmp_path):
+    f = tmp_path / 'x.py'
+    f.write_text('def f(b):\n    b.place("BTC-USDT", "buy", 1, "market")\n')
+    assert _verb_calls(f) == {'place'}
 
 
 def test_the_control_the_order_pattern_would_catch_one():
@@ -45,7 +92,7 @@ def test_the_control_the_order_pattern_would_catch_one():
     assert not ORDER_PATHS.search('/api/v5/market/books')
 
 
-def test_the_web_app_has_no_route_that_writes():
+def test_the_web_app_has_no_route_that_writes_yet():
     tree = ast.parse((PKG / 'webapp.py').read_text())
     methods = [d.func.attr for node in ast.walk(tree)
                if isinstance(node, ast.FunctionDef)
