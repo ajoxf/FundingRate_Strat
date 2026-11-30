@@ -173,6 +173,13 @@ def create_app(store=None, clock=None, desk=None, paper=None, runtime=None):
         _desk().kill('KILL pressed on the desk')
         return jsonify({'ok': True, 'message': 'everything OFF; closing at market'})
 
+    @app.post('/api/risk/reset')
+    def risk_reset():
+        if (r := _need_desk()):
+            return r
+        b = request.get_json(force=True, silent=True) or {}
+        return _answer(_desk().reset_risk(b.get('confirm')))
+
     # -- Exchanges: everything the trader sets, without opening .env -------
 
     @app.get('/api/settings')

@@ -103,7 +103,7 @@ def test_the_web_app_writes_only_the_desks_own_commands():
                    for d in node.decorator_list
                    if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute)
                    and d.func.attr == 'post')
-    assert posts == ['/api/desk-settings', '/api/enter', '/api/exit', '/api/kill', '/api/mode',
+    assert posts == ['/api/desk-settings', '/api/enter', '/api/exit', '/api/kill', '/api/mode', '/api/risk/reset',
                      '/api/settings/<section>', '/api/settings/<section>/test', '/api/trend']
     assert 'okx_api' not in (PKG / 'webapp.py').read_text(encoding='utf-8')
 

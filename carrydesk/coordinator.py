@@ -187,6 +187,46 @@ class Coordinator:
             self.book.put(f'manual:{coin}', '0')
             return True, f'closing {coin}'
 
+    def reset_risk(self, confirm):
+        """Start the risk count again from today's equity: the peak and
+        the start-of-day figure both become the equity now. The limits
+        do not change. Only while every coin and the trend sleeve are OFF,
+        nothing is held or in flight, and the book matches OKX; typed
+        RESET to confirm. Recorded in the events log."""
+        with self.lock:
+            if (confirm or '').strip() != 'RESET':
+                return False, 'type RESET to confirm'
+            if any(m != OFF for m in self.modes.values()) or self.trend_mode != OFF:
+                return False, 'turn every coin and the trend sleeve OFF first'
+            held = [c for c in self.pairs
+                    if abs(self.book.spot(c)) > 1e-12 or abs(self.book.contracts(c)) > 1e-12
+                    or (self.trend_book is not None and abs(self.trend_book.contracts(c)) > 1e-12)]
+            if held:
+                return False, f"the desk still holds {', '.join(held)}: close it first"
+            busy = [c for c in self.pairs if self.executor.busy(c)
+                    or (self.trend_exec is not None and self.trend_exec.busy(c))]
+            if busy:
+                return False, f"orders in flight on {', '.join(busy)}"
+            rep = self.reconciler.report or {}
+            if rep.get('state') != 'ok' or not self.reconciler.complete:
+                return False, ('the book does not match OKX yet: '
+                               + '; '.join((rep.get('unexplained') or []) + (rep.get('issues') or []))
+                               if rep.get('unexplained') or rep.get('issues') else
+                               'the book has not been matched with OKX yet: wait a few seconds')
+            eq, _ = self._equity()
+            if eq is None:
+                return False, 'OKX equity could not be read'
+            old_peak, old_day = self.book.get('peak_equity'), self.book.get('day_start_equity')
+            now = self.clock()
+            self.book.put('peak_equity', eq)
+            self.book.put('day_start_equity', eq)
+            self.book.put('day', datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m-%d'))
+            self.risk = {'action': 'OK', 'reasons': [], 'alerts': []}
+            self.alert('risk reset', f'risk count restarted from ${eq:,.2f} (was peak '
+                                     f'${float(old_peak or 0):,.2f}, start of day ${float(old_day or 0):,.2f})')
+            self._check_risk(now)
+            return True, f'risk count restarted from ${eq:,.2f}'
+
     def kill(self, why='KILL pressed'):
         with self.lock:
             for c in self.modes:

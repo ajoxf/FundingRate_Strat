@@ -219,3 +219,66 @@ def test_fees_include_every_slice_as_soon_as_the_entry_finishes():
     okx_fees = sum(-float(f['fee']) * (sim.mid['BTC-USDT'] if f['feeCcy'] == 'BTC' else 1)
                    for f in sim.fills)
     assert co.funding_view('BTC')['fees'] == pytest.approx(okx_fees, rel=0.01)
+
+
+def breached():
+    """A flat desk whose risk count is breached by a loss it did not make."""
+    sim, broker, co, alerts = started()
+    co.book.put('peak_equity', 55_000)                 # equity ~50K: a 9% drawdown
+    co.book.put('day_start_equity', 55_000)
+    co.tick()
+    assert co.risk['action'] == 'FLATTEN'
+    return sim, broker, co, alerts
+
+
+def test_a_breached_risk_count_refuses_entries():
+    sim, broker, co, alerts = breached()
+    assert co.manual_enter('BTC', 2000)[0] is False
+
+
+def test_risk_reset_needs_the_typed_word():
+    sim, broker, co, alerts = breached()
+    for word in (None, '', 'reset', 'yes'):
+        assert co.reset_risk(word)[0] is False
+    assert float(co.book.get('peak_equity')) == 55_000
+
+
+def test_control_risk_reset_restarts_the_count_and_entries_work_again():
+    sim, broker, co, alerts = breached()
+    ok, msg = co.reset_risk('RESET')
+    assert ok, msg
+    eq = float(co.book.get('peak_equity'))
+    assert eq == pytest.approx(50_000, rel=0.01) and float(co.book.get('day_start_equity')) == eq
+    co.tick()
+    assert co.risk['action'] == 'OK'
+    assert any(k == 'risk reset' for k, _ in alerts)
+    assert co.risk_cfg.max_drawdown == 0.05            # the limits themselves never change
+    assert co.manual_enter('BTC', 2000)[0] is True
+
+
+def test_risk_reset_is_refused_while_a_coin_is_not_off():
+    sim, broker, co, alerts = breached()
+    co.modes['BTC'] = SIGNALS
+    ok, msg = co.reset_risk('RESET')
+    assert not ok and 'OFF' in msg
+
+
+def test_risk_reset_is_refused_while_the_desk_holds_something():
+    sim, broker, co, alerts = started()
+    assert co.manual_enter('BTC', 2000)[0]
+    co.tick()
+    sim.fill_resting(live_orders(sim)[0]['ordId'])
+    for _ in range(3):
+        co.tick()
+    assert co.book.contracts('BTC') > 0
+    ok, msg = co.reset_risk('RESET')
+    assert not ok and 'holds BTC' in msg
+
+
+def test_risk_reset_is_refused_while_okx_holds_a_position_the_desk_cannot_explain():
+    sim, broker, co, alerts = breached()
+    sim.positions['BTC-USDT-SWAP'] = {'pos': 50.96, 'avgPx': 60_000.0}
+    co._last['reconcile'] = -1e18
+    co.tick()
+    ok, msg = co.reset_risk('RESET')
+    assert not ok and 'LONG' in msg

@@ -549,7 +549,9 @@
       '</tbody></table></div>' +
       ((r.reasons || []).length ? '<div class="note"><b>Why:</b> ' + esc(r.reasons.join('; ')) + '</div>' : '') +
       ((st.problems || []).length ? '<div class="carry-errors">' + esc(st.problems.join('; ')) + '</div>' : '') +
-      '<div class="btnrow"><span class="b red" data-act="kill">KILL — everything OFF, close at market</span></div>' +
+      '<div class="btnrow"><span class="b red" data-act="kill">KILL — everything OFF, close at market</span>' +
+        (r.action && r.action !== 'OK' ? '<span class="b grey" data-act="risk-reset" title="Only while everything is OFF and nothing is held">Start the risk count from now…</span>' : '') +
+        '</div>' +
       '<div class="sec"><h4>Recent alerts</h4><div class="mini">' + (st.alerts || []).slice(-6).reverse().map(function (a) {
         return esc(new Date(a.ts * 1000).toISOString().substr(11, 8) + ' ' + a.kind + ': ' + a.text);
       }).join('<br>') + '</div></div>';
@@ -609,6 +611,24 @@
     var win = a.closest('section');
     var coin = win && win.dataset.panel.indexOf('algo-') === 0 ? win.dataset.panel.substr(5) : null;
     if (a.dataset.act === 'kill') return post('/api/kill');
+    if (a.dataset.act === 'risk-reset') {
+      var rb = document.createElement('div');
+      rb.className = 'confirm-box';
+      rb.innerHTML = '<h2 style="background:#8a2424">Start the risk count from now</h2>' +
+        '<p>The peak and the start-of-day equity both become the account equity now. The 5% and 1% limits do not change. ' +
+        'Allowed only while every coin and the trend sleeve are OFF and the desk holds nothing.</p>' +
+        '<p>Type <b>RESET</b> to confirm:</p><input value="">' +
+        '<div class="btnrow" style="justify-content:flex-end"><span class="b grey" data-x="no">Cancel</span>' +
+        '<span class="b red" data-x="yes">Reset</span></div>';
+      document.body.appendChild(rb);
+      rb.querySelector('input').focus();
+      rb.querySelector('[data-x=no]').onclick = function () { rb.remove(); };
+      rb.querySelector('[data-x=yes]').onclick = function () {
+        post('/api/risk/reset', { confirm: rb.querySelector('input').value });
+        rb.remove();
+      };
+      return;
+    }
     if (a.dataset.act === 'exit') return post('/api/exit', { coin: coin });
     if (a.dataset.act === 'exit-now') return post('/api/exit', { coin: coin, urgent: true });
     if (a.dataset.act === 'enter') {
