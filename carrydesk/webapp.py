@@ -18,6 +18,8 @@ from . import health
 #: Settlements a year at OKX's current 8-hour interval, for the
 #: annualised display only. The interval itself is read from the data.
 HOURS_PER_YEAR = 365 * 24
+#: The carry desk's screen. Nexus uses 8000; this one sits clear of it.
+DEFAULT_PORT = '8050'
 
 
 def _plain(value):
@@ -217,7 +219,11 @@ def main():
     start_ms = int(datetime.strptime(start, '%Y-%m-%d').replace(tzinfo=timezone.utc).timestamp() * 1000)
     app = create_app(RecorderStore(url), desk=desk,
                      paper=_paper_cache(url, start_ms) if url else None)
-    app.run(host='127.0.0.1', port=int(env.get('CARRY_PORT', '8010')))
+    port = int(env.get('CARRY_PORT', DEFAULT_PORT))
+    if '--no-browser' not in sys.argv:
+        import webbrowser
+        threading.Timer(1.5, lambda: webbrowser.open(f'http://127.0.0.1:{port}')).start()
+    app.run(host='127.0.0.1', port=port)
 
 
 if __name__ == '__main__':

@@ -38,6 +38,8 @@ Deployed: project `carry-recorder` (`cksyaclpvzvzidryarcc`, Singapore), recordin
 
 ## Run the desk
 
+On Windows, double-click **`START-TRADING.bat`**. It finds Python, installs the dependencies, runs the safety tests (and refuses to start if any fails), then starts the desk and opens it at **http://127.0.0.1:8050**. Nexus keeps port 8000, so both can run side by side. Elsewhere, run the steps below by hand.
+
 ```bash
 pip install -r requirements.txt
 ```
@@ -50,7 +52,7 @@ cp .env.example .env
 python start.py
 ```
 
-Then open http://127.0.0.1:8010. The **Recorder** window shows, for each coin:
+Then open http://127.0.0.1:8050. The **Recorder** window shows, for each coin:
 - whether its spot and perp books arrive every minute;
 - how much of the last hour was recorded;
 - whether every OKX settlement is in.
@@ -87,7 +89,7 @@ Run these steps on your own machine. Keys go in `.env` only.
    ```bash
    python start.py
    ```
-   Then open http://127.0.0.1:8010.
+   Then open http://127.0.0.1:8050.
    - Every coin starts OFF.
    - SIGNALS decides and sends nothing.
    - LIVE asks you to type `LIVE BTC`.

@@ -157,3 +157,17 @@ def test_telegram_sends_only_to_allowed_ids_and_never_logs_its_token(monkeypatch
     src = (PKG / 'telegram.py').read_text()
     assert 'log.warning(\'telegram send failed: %s\', type(e).__name__)' in src
     assert 'secret123' not in caplog.text
+
+
+def test_the_launcher_runs_the_safety_tests_before_starting_and_stops_on_failure():
+    bat = (ROOT / 'START-TRADING.bat').read_text()
+    tests_at = bat.index('-m pytest tests')
+    start_at = bat.index('start.py', tests_at)
+    assert 'exit /b 1' in bat[tests_at:start_at], 'a failing suite must stop the start'
+    assert bat.isascii(), 'plain ASCII: the console code page mangles anything else'
+    assert '\r\n' in (ROOT / 'START-TRADING.bat').read_bytes().decode()
+
+
+def test_the_desk_sits_clear_of_nexus_port():
+    from carrydesk.webapp import DEFAULT_PORT
+    assert DEFAULT_PORT == '8050' and DEFAULT_PORT != '8000'
