@@ -1,8 +1,10 @@
 // Carry recorder: public OKX market data into the `recorder` schema.
 // POST {"job":"minute"}   every minute (pg_cron): books, mark, index, funding,
 //                         and any settlement not yet recorded.
-// POST {"job":"backfill"} every two minutes until done: funding history and
-//                         hourly candles, walking backward page by page.
+// POST {"job":"backfill"} every minute until done, deployed as its own function
+//                         (carry-backfill) so it never shares a worker with
+//                         the minute recorder: funding history and hourly
+//                         candles, walking backward page by page.
 // No API key is used or needed: every endpoint here is public.
 
 import postgres from "npm:postgres@3.4.5";
@@ -16,7 +18,11 @@ const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 
 
 const PACE_MS = 120;          // gap between paced requests (backfill)
 const RETRIES = 3;            // on 50011 / 50013 only
-const BACKFILL_BUDGET_MS = 90_000;
+const BACKFILL_BUDGET_MS = 60_000;
+// Edge Functions get ~2 s of CPU per request; parsing and writing a page of
+// 100 rows costs a few ms, so one call takes at most this many pages. The
+// rest waits for the next call (every minute) - the cursor is persisted.
+const BACKFILL_MAX_PAGES = 40;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -116,6 +122,7 @@ async function backfill() {
     await sql`insert into recorder.backfill ${sql(jobs, "job", "stop_ms", "done", "pages")}
               on conflict (job) do nothing`;
   }
+  let pages = 0;
   const open = await sql<{ job: string; cursor_ms: string | null; stop_ms: string }[]>`
     select b.job, b.cursor_ms, b.stop_ms from recorder.backfill b
     left join recorder.universe u
@@ -128,7 +135,8 @@ async function backfill() {
   for (const j of open) {
     let cursor = j.cursor_ms === null ? null : Number(j.cursor_ms);
     const stop = Number(j.stop_ms);
-    while (Date.now() - started < BACKFILL_BUDGET_MS) {
+    while (Date.now() - started < BACKFILL_BUDGET_MS && pages < BACKFILL_MAX_PAGES) {
+      pages++;
       let data: any[];
       try {
         data = await okx(pageRequest(j.job, cursor));
@@ -164,8 +172,9 @@ async function backfill() {
       if (step.done) break;
       await sleep(PACE_MS);
     }
-    if (Date.now() - started >= BACKFILL_BUDGET_MS) break;
+    if (Date.now() - started >= BACKFILL_BUDGET_MS || pages >= BACKFILL_MAX_PAGES) break;
   }
+  counts.pages = pages;
   return { counts, errors, ok: errors.length === 0 };
 }
 
@@ -175,6 +184,13 @@ Deno.serve(async (req) => {
   if (job !== "minute" && job !== "backfill") {
     return new Response(JSON.stringify({ error: `unknown job ${job}` }), { status: 400 });
   }
+  // A run that never finished (the function was stopped by a limit or an
+  // outage) is closed as abandoned, so the desk shows it rather than
+  // leaving it open for ever.
+  await sql`update recorder.run set finished_at = now(), ok = false,
+            errors = ${sql.json([{ where: "run", message:
+              "abandoned: the function stopped before it finished" }])}
+            where finished_at is null and started_at < now() - interval '3 minutes'`;
   // A second call while one is running is skipped, not doubled.
   const busy = await sql`
     select 1 from recorder.run where kind = ${job} and finished_at is null

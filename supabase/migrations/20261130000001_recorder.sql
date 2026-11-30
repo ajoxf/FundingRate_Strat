@@ -117,7 +117,7 @@ create table recorder.backfill (
 
 -- Basis per coin per minute, from the MID of each book, plus the executable
 -- entry basis (sell perp at its bid, buy spot at its ask).
-create view recorder.basis as
+create view recorder.basis with (security_invoker = true) as
 select u.coin, s.ts,
        (s.bid + s.ask) / 2 as spot_mid,
        (p.bid + p.ask) / 2 as perp_mid,

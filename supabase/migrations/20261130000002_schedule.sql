@@ -13,7 +13,7 @@ language sql security definer set search_path = '' as $$
                  'Content-Type', 'application/json',
                  'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'carry_recorder_key')),
     body    := jsonb_build_object('job', job),
-    timeout_milliseconds := 55000);
+    timeout_milliseconds := 120000);
 $$;
 revoke all on function recorder.invoke(text) from public, anon, authenticated;
 
