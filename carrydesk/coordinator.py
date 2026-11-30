@@ -65,6 +65,7 @@ class Coordinator:
         self._judged_on = {}
         self._records = {'at': -1e18, 'bills': None, 'fills': None}
         self._was_busy = set()
+        self.account = {}
 
     # -- alerts ---------------------------------------------------------------
 
@@ -268,6 +269,10 @@ class Coordinator:
                 self.book.put('day', day)
                 self.book.put('day_start_equity', eq)
         ages = [now - m['spot']['ts'] / 1000 for m in self.market.values() if m.get('spot')]
+        self.account = {'equity': eq, 'peak': float(self.book.get('peak_equity') or 0) or None,
+                        'day_start': float(self.book.get('day_start_equity') or 0) or None,
+                        'margin_ratio': margin, 'basis_loss': self._basis_loss(),
+                        'max_drawdown': self.risk_cfg.max_drawdown, 'daily_loss': self.risk_cfg.daily_loss}
         r = riskmod.assess({
             'equity': eq, 'peak': float(self.book.get('peak_equity') or 0) or None,
             'day_start': float(self.book.get('day_start_equity') or 0) or None,
@@ -472,6 +477,7 @@ class Coordinator:
                 'signals': self.signals[-50:], 'alerts': self._alerts[-50:],
                 'funding': {c: self.funding_view(c) for c in self.pairs},
                 'values': {c: self.holding_view(c) for c in self.pairs},
+                'account': self.account,
                 'next_funding_ms': {c: (self.market.get(c, {}).get('funding') or {}).get('next_ms')
                                     for c in self.pairs},
             }

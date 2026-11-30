@@ -235,3 +235,26 @@ def test_full_screen_never_covers_the_kill_button(desk):
     assert page.inner_text('#zoom-level') == '115%'
     page.click('#zoom-out')
     page.click('.carry-exchanges .winbtn.close')
+
+
+def test_windows_stack_below_the_one_above_as_it_grows(live_desk):
+    page, co = live_desk
+    load(page)
+    page.wait_for_selector('.carry-algo-BTC .decide, .carry-algo-BTC .algo-head')
+    page.wait_for_timeout(2500)
+    for upper, lower in (('algo-BTC', 'trend'), ('risk', 'paper')):
+        bottom = page.eval_on_selector(f'.carry-{upper}', 'e => e.offsetTop + e.offsetHeight')
+        top = page.eval_on_selector(f'.carry-{lower}', 'e => e.offsetTop')
+        assert top >= bottom, (upper, lower, bottom, top)
+
+
+def test_the_badge_is_one_word(live_desk):
+    page, co = live_desk
+    load(page)
+    page.click('.carry-algo-ETH .seg [data-mode=SIGNALS]')
+    page.wait_for_timeout(300)
+    co.tick()                                  # this test desk has no running loop: one step
+    page.wait_for_function("() => document.querySelector('.carry-algo-ETH .verdict').textContent === 'PREVIEW'")
+    badge = page.inner_text('.carry-algo-ETH .verdict')
+    assert badge in ('OFF', 'PREVIEW', 'ENTERING', 'EXITING', 'HOLDING', 'BLOCKED', 'WAITING') and ' ' not in badge
+    page.click('.carry-algo-ETH .seg [data-mode=OFF]')

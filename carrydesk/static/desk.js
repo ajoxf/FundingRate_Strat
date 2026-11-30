@@ -48,8 +48,8 @@
     { id: 'algo-BTC', title: 'Carry Algo · BTC', left: 8, top: 30, w: 460 },
     { id: 'algo-ETH', title: 'Carry Algo · ETH', left: 476, top: 30, w: 460 },
     { id: 'risk', title: 'Risk · account (carry + trend)', left: 944, top: 30, w: 448 },
-    { id: 'paper', title: 'Paper book (Phase 3)', left: 944, top: 300, w: 448 },
-    { id: 'trend', title: 'Trend sleeve · 28-day · 0.15x', left: 8, top: 470, w: 460 },
+    { id: 'paper', title: 'Paper book (Phase 3)', left: 944, top: 300, w: 448, below: 'risk' },
+    { id: 'trend', title: 'Trend sleeve · 28-day · 0.15x', left: 8, top: 470, w: 460, below: 'algo-BTC' },
     { id: 'settings', title: 'Settings — how the desk trades', left: 60, top: 40, w: 1260, hidden: true },
     { id: 'exchanges', title: 'Exchanges — accounts, recorder, alerts', left: 60, top: 40, w: 1260, hidden: true },
     { id: 'market', title: 'Funding & basis', left: 8, top: 30, hidden: true },
@@ -115,6 +115,7 @@
       }
       function up() {
         node.classList.remove('dragging');
+        node.dataset.moved = '1';          // placed by hand: no longer stacked automatically
         document.removeEventListener('mousemove', move);
         document.removeEventListener('mouseup', up);
       }
@@ -131,11 +132,24 @@
     tab.classList.toggle('on', show);
   }
 
+  // A window with `below` sits 8 px under that window, as the one above
+  // grows or shrinks - until the trader drags it somewhere else.
+  function stack() {
+    WINDOWS.forEach(function (w) {
+      if (!w.below) return;
+      var node = document.querySelector('[data-panel="' + w.id + '"]');
+      var above = document.querySelector('[data-panel="' + w.below + '"]');
+      if (!node || !above || node.dataset.moved || above.hidden || node.classList.contains('maximized')) return;
+      node.style.top = (above.offsetTop + above.offsetHeight + 8) + 'px';
+    });
+  }
+
   function tidy() {
     WINDOWS.forEach(function (w) {
       var node = document.querySelector('[data-panel="' + w.id + '"]');
       node.style.left = w.left + 'px';
       node.style.top = w.top + 'px';
+      delete node.dataset.moved;
       toggle(w.id, !w.hidden);
     });
   }
@@ -361,20 +375,20 @@
                  resize: (sig.target > (sig.held_frac || 0) ? 'add ' : 'reduce by ') + amount + ' on both legs',
                  exit: 'close both legs (sell the ' + coin + ', buy back the short)' }[sig.action];
     if (sig.withheld) {
-      out.cls = 'freeze'; out.badge = 'HELD BACK';
+      out.cls = 'freeze'; out.badge = 'BLOCKED';
       out.what = '<b>Wanted to ' + verb + ', but held back.</b>';
       out.status = esc(sig.withheld); out.statusCls = 'no';
       return out;
     }
     if (working) {
-      out.cls = 'enter'; out.badge = working.kind === 'enter' ? 'BUYING' : 'CLOSING';
+      out.cls = 'enter'; out.badge = working.kind === 'enter' ? 'ENTERING' : 'EXITING';
       out.what = '<b>' + (working.kind === 'enter' ? 'Buying ' + amount + ' of ' + coin + ' and shorting the perp'
                                                     : 'Closing both legs') + '.</b>';
       out.status = 'Sent to OKX at ' + at + ' · working: see "Order in flight" below'; out.statusCls = 'ok';
       return out;
     }
     if (mode === 'SIGNALS' && verb) {
-      out.cls = 'enter'; out.badge = 'WOULD ' + sig.action.toUpperCase();
+      out.cls = 'enter'; out.badge = 'PREVIEW';
       out.what = '<b>Would ' + verb + '.</b>';
       out.status = 'Not sent: SIGNALS only shows what it would do. Switch to LIVE to trade.'; out.statusCls = 'off';
       return out;
@@ -391,7 +405,7 @@
       out.badge = 'WAITING'; out.what = '<b>Staying out.</b>';
       return out;
     }
-    out.cls = 'hold'; out.badge = sig.action.toUpperCase();
+    out.cls = 'hold'; out.badge = { enter: 'ENTERING', resize: 'ENTERING', exit: 'EXITING', hold: 'HOLDING' }[sig.action] || 'WAITING';
     out.what = '<b>' + (verb ? verb.charAt(0).toUpperCase() + verb.slice(1) : 'Nothing to do') + '.</b>';
     return out;
   }
@@ -510,12 +524,28 @@
       var w = dash(v) ? 0 : Math.min(100, v / lim * 100);
       return '<div class="bar"><i class="' + (w > 80 ? 'r' : w > 40 ? 'w' : '') + '" style="width:' + w + '%"></i></div>';
     }
+    var acc = st.account || {};
+    var lossDD = dash(acc.peak) || dash(acc.equity) ? null : acc.peak - acc.equity;
+    var lossDay = dash(acc.day_start) || dash(acc.equity) ? null : acc.day_start - acc.equity;
+    var ddLim = acc.max_drawdown || 0.05, dayLim = acc.daily_loss || 0.01;
+    var stateText = { OK: 'OK — trading normally', FREEZE: 'FROZEN — no new entries; positions held; closes work',
+                      FLATTEN: 'FLATTENING — closing both legs of everything' }[r.action] || (r.action || '—');
     g.innerHTML = '<div class="sec"><table class="chk"><tbody>' +
-      '<tr><td class="l">State</td><td colspan="2"></td><td class="' + cls + '">' + esc(r.action || '—') + '</td></tr>' +
-      '<tr><td class="l">Drawdown from peak (limit 5%)</td><td>' + pct(dd) + '</td><td>' + bar(dd, 0.05) + '</td><td></td></tr>' +
-      '<tr><td class="l">Today’s loss (limit 1%)</td><td>' + pct(day) + '</td><td>' + bar(day, 0.01) + '</td><td></td></tr>' +
-      '<tr><td class="l">Book vs OKX</td><td colspan="2">' + esc(rec.state || '—') +
-        (rec.complete ? ' · recovered' : ' · recovery pending') + '</td><td></td></tr>' +
+      '<tr><td class="l">State</td><td colspan="3" class="' + cls + '">' + esc(stateText) + '</td></tr>' +
+      '<tr><td class="l">Account equity (carry + trend)</td><td colspan="3">' + usd(acc.equity, 2) +
+        ' · peak ' + usd(acc.peak, 2) + ' · at 00:00 UTC ' + usd(acc.day_start, 2) + '</td></tr>' +
+      '<tr><td class="l">Drawdown from peak (limit ' + pct(ddLim, 0) + ')</td><td>' + pct(dd) +
+        (dash(lossDD) ? '' : ' · ' + usd(-lossDD, 2)) + '</td><td>' + bar(dd, ddLim) + '</td><td class="hint">limit ' +
+        (dash(acc.peak) ? '—' : usd(acc.peak * ddLim)) + '</td></tr>' +
+      '<tr><td class="l">Today\u2019s loss (limit ' + pct(dayLim, 0) + ')</td><td>' + pct(day) +
+        (dash(lossDay) ? '' : ' · ' + usd(-Math.max(0, lossDay), 2)) + '</td><td>' + bar(day, dayLim) +
+        '</td><td class="hint">limit ' + (dash(acc.day_start) ? '—' : usd(acc.day_start * dayLim)) + '</td></tr>' +
+      '<tr><td class="l">Basis mark-to-market (open)</td><td colspan="3">' + usd(-(acc.basis_loss || 0), 2) +
+        ' <span class="hint">(paper while both legs are held)</span></td></tr>' +
+      '<tr><td class="l">OKX margin ratio</td><td colspan="3">' + (dash(acc.margin_ratio) ? '— (no short open)' :
+        num(acc.margin_ratio * 100, 0) + '%') + '</td></tr>' +
+      '<tr><td class="l">Book vs OKX</td><td colspan="3">' + esc(rec.state || '—') +
+        (rec.complete ? ' · matched' : ' · not matched yet') + '</td></tr>' +
       '</tbody></table></div>' +
       ((r.reasons || []).length ? '<div class="note"><b>Why:</b> ' + esc(r.reasons.join('; ')) + '</div>' : '') +
       ((st.problems || []).length ? '<div class="carry-errors">' + esc(st.problems.join('; ')) + '</div>' : '') +
@@ -563,6 +593,7 @@
     renderRisk();
     renderTrend();
     renderPaper();
+    stack();
   }
 
   document.addEventListener('click', function (e) {
@@ -608,7 +639,7 @@
 
   function pollPaper() {
     fetch('/api/paper', { cache: 'no-store' }).then(function (r) { return r.json(); })
-      .then(function (d) { desk.paper = d; renderPaper(); }).catch(function () {});
+      .then(function (d) { desk.paper = d; renderPaper(); stack(); }).catch(function () {});
   }
 
   function updateMode() {
