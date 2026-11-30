@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nexus Carry</title>
+<!-- Self-hosted, as on the Nexus desk: a blocked CDN must never take the
+     screen down. ladder.css and okx.css are Nexus's byte for byte; the
+     carry desk's own styles are in carry.css. -->
+<link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='ladder.css') }}?v={{ asset_version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='okx.css') }}?v={{ asset_version }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='carry.css') }}?v={{ asset_version }}">
+</head>
+<body>
+
+<div id="brand" title="Nexus Carry — funding-carry desk">
+  <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="6.5" y="10.9" width="11" height="2.2" fill="#1c1c1c"/>
+    <circle cx="7" cy="12" r="3.4" fill="#5a9bd8"/>
+    <circle cx="17" cy="12" r="3.4" fill="#c0342f"/>
+  </svg>
+  <span class="brand-name">NEXUS</span>
+  <span class="brand-note">carry desk</span>
+  <!-- The next funding settlement, from the time OKX announced. -->
+  <span id="mkt-strip"></span>
+</div>
+
+<!-- The recorder banner. A recorder that has stopped must never look
+     like a quiet market: every backtest is judged on this data. -->
+<div id="recorder-banner" class="banner critical hidden" role="alert"></div>
+
+<div id="desktop"></div>
+
+<div id="taskbar">
+  <div id="tabs"></div>
+  <div class="taskbar-right">
+    <span id="mode-badge" class="link unknown"
+          title="Phase 1: the desk records and shows. It places no orders.">SIGNALS ONLY · no orders</span>
+    <span id="link-badge" class="link unknown" title="Whether the recorder is writing every minute">checking…</span>
+    <button id="tidy" class="tab" title="Put every window back in its place">Tidy</button>
+    <span id="loop-stat" class="stat" title="How old the reading on this screen is">—</span>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="{{ url_for('static', filename='desk.js') }}?v={{ asset_version }}"></script>
+</body>
+</html>

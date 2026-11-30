@@ -1,0 +1,250 @@
+/* Nexus Carry desk — Phase 1: the recorder and the market it records.
+ * Windows, titlebars and the taskbar are Nexus's, drawn from ladder.css.
+ * Nothing here sends an order: there is no order route to send one to. */
+(function () {
+  'use strict';
+
+  var POLL_MS = 5000;
+  var state = { data: null, readAt: null, failed: null };
+
+  function el(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  // Unmeasured is not zero: null renders as a dash, never as 0.
+  function dash(v) { return v === null || v === undefined; }
+  function pct(v, digits) { return dash(v) ? '—' : (v * 100).toFixed(digits === undefined ? 2 : digits) + '%'; }
+  function bp(v, digits) { return dash(v) ? '—' : (v * 1e4).toFixed(digits === undefined ? 2 : digits); }
+  function num(v, digits) {
+    if (dash(v)) return '—';
+    return Number(v).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+  function px(v) {
+    if (dash(v)) return '—';
+    var a = Math.abs(v);
+    return num(v, a >= 1000 ? 1 : a >= 1 ? 3 : 6);
+  }
+  function age(seconds) {
+    if (dash(seconds)) return '—';
+    if (seconds < 90) return seconds + 's';
+    if (seconds < 5400) return Math.round(seconds / 60) + 'm';
+    return (seconds / 3600).toFixed(1) + 'h';
+  }
+  function until(iso, now) {
+    if (!iso) return '—';
+    var s = Math.max(0, (Date.parse(iso) - now) / 1000);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return h + 'h ' + m + 'm';
+  }
+  function hhmm(iso) { return iso ? iso.substr(11, 5) + ' UTC' : '—'; }
+
+  // -- windows, Nexus's markup ------------------------------------------
+
+  var WINDOWS = [
+    { id: 'market', title: 'Funding & basis', left: 8, top: 30 },
+    { id: 'recorder', title: 'Recorder', left: 8, top: 330 },
+  ];
+
+  function makeWindow(spec) {
+    var node = document.createElement('section');
+    node.className = 'window market-grid floating carry-' + spec.id;
+    node.dataset.panel = spec.id;
+    node.style.left = spec.left + 'px';
+    node.style.top = spec.top + 'px';
+    node.innerHTML =
+      '<div class="titlebar"><span class="swatch"></span>' +
+      '<span class="title">' + esc(spec.title) + '</span>' +
+      '<span class="winbtns"><button class="winbtn close" title="Close">&times;</button></span></div>' +
+      '<div class="grid"></div>';
+    node.querySelector('.close').addEventListener('click', function () { toggle(spec.id, false); });
+    drag(node);
+    el('desktop').appendChild(node);
+    return node;
+  }
+
+  function drag(node) {
+    var bar = node.querySelector('.titlebar');
+    bar.addEventListener('mousedown', function (e) {
+      if (e.target.closest('button')) return;
+      var x0 = e.clientX - node.offsetLeft, y0 = e.clientY - node.offsetTop;
+      node.classList.add('dragging');
+      function move(ev) {
+        node.style.left = Math.max(0, ev.clientX - x0) + 'px';
+        node.style.top = Math.max(0, ev.clientY - y0) + 'px';
+      }
+      function up() {
+        node.classList.remove('dragging');
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+      }
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+  }
+
+  function toggle(id, show) {
+    var node = document.querySelector('[data-panel="' + id + '"]');
+    var tab = document.querySelector('#tabs [data-tab="' + id + '"]');
+    if (show === undefined) show = node.hidden;
+    node.hidden = !show;
+    tab.classList.toggle('on', show);
+  }
+
+  function tidy() {
+    WINDOWS.forEach(function (w) {
+      var node = document.querySelector('[data-panel="' + w.id + '"]');
+      node.style.left = w.left + 'px';
+      node.style.top = w.top + 'px';
+      toggle(w.id, true);
+    });
+  }
+
+  function build() {
+    WINDOWS.forEach(function (w) {
+      makeWindow(w);
+      var tab = document.createElement('button');
+      tab.className = 'tab on';
+      tab.dataset.tab = w.id;
+      tab.innerHTML = '<span class="tab-label">' + esc(w.title) + '</span>';
+      tab.addEventListener('click', function () { toggle(w.id); });
+      el('tabs').appendChild(tab);
+    });
+    el('tidy').addEventListener('click', tidy);
+  }
+
+  // -- rendering ----------------------------------------------------------
+
+  var STATUS_CLASS = { OK: 'ok', LATE: 'warn', DOWN: 'bad', UNKNOWN: 'unknown' };
+
+  function renderMarket(d) {
+    var head = '<tr><th>Coin</th><th>Funding now</th><th>Annual</th>' +
+      '<th title="Average of REAL settlements over the last 90 days (OKX keeps ~3 months)">Real 90d avg</th>' +
+      '<th>Annual</th><th title="Real settlements behind the average">n</th>' +
+      '<th>Every</th><th>Next</th><th title="Perp mid minus spot mid, over spot mid">Basis bp</th>' +
+      '<th title="Executable entry: sell the perp at its bid, buy spot at its ask">Entry bp</th>' +
+      '<th>Mark</th><th>Index</th></tr>';
+    var now = Date.parse(d.now);
+    var body = (d.market || []).map(function (r) {
+      var cls = r.traded ? 'traded' : 'watched';
+      var sign = function (v) { return dash(v) ? '' : v < 0 ? ' neg' : ' pos'; };
+      return '<tr class="' + cls + '" data-coin="' + esc(r.coin) + '">' +
+        '<td class="contract">' + esc(r.coin) + (r.traded ? '' : ' <span class="hint">rec</span>') + '</td>' +
+        '<td class="' + sign(r.funding_rate) + '">' + pct(r.funding_rate, 4) + '</td>' +
+        '<td class="' + sign(r.funding_annual) + '">' + pct(r.funding_annual, 1) + '</td>' +
+        '<td class="' + sign(r.avg_rate_90d) + '">' + pct(r.avg_rate_90d, 4) + '</td>' +
+        '<td class="' + sign(r.avg_annual_90d) + '">' + pct(r.avg_annual_90d, 1) + '</td>' +
+        '<td>' + (dash(r.settlements_90d) ? '—' : r.settlements_90d) + '</td>' +
+        '<td>' + (dash(r.interval_h) ? '—' : r.interval_h + 'h') + '</td>' +
+        '<td title="' + esc(r.funding_time || '') + '">' + until(r.funding_time, now) + '</td>' +
+        '<td class="' + sign(r.basis_mid) + '">' + bp(r.basis_mid) + '</td>' +
+        '<td class="' + sign(r.basis_entry) + '">' + bp(r.basis_entry) + '</td>' +
+        '<td>' + px(r.mark) + '</td><td>' + px(r.index) + '</td></tr>';
+    }).join('');
+    var note = '<div class="carry-note">Funding figures here are <b>real</b> OKX settlements. ' +
+      'Reconstructed (estimated) history is never shown in this window.</div>';
+    document.querySelector('.carry-market .grid').innerHTML =
+      '<table><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' + note;
+  }
+
+  function renderRecorder(d) {
+    var h = d.health;
+    var rows = '';
+    rows += '<tr><th>Recorder</th><td class="st ' + STATUS_CLASS[h.recorder.status] + '">' +
+      h.recorder.status + '</td><td>last good run ' + age(h.recorder.age_s) + ' ago</td></tr>';
+    var bf = h.backfill;
+    rows += '<tr><th>Backfill</th><td class="st ' + (bf && bf.jobs && bf.done === bf.jobs ? 'ok' : 'warn') + '">' +
+      (bf && bf.jobs ? bf.done + '/' + bf.jobs : '—') + '</td><td>' +
+      (bf ? num(bf.pages, 0) + ' pages · funding history (~3 months) and hourly candles to Apr 2025' : 'not started') +
+      '</td></tr>';
+    // One row per coin: its spot book, its perp book, and its settlements.
+    var coins = [], byCoin = {};
+    (h.instruments || []).forEach(function (i) {
+      if (!byCoin[i.coin]) { byCoin[i.coin] = {}; coins.push(i.coin); }
+      byCoin[i.coin][i.inst_type] = i;
+    });
+    (h.settlements || []).forEach(function (s) {
+      if (!byCoin[s.coin]) { byCoin[s.coin] = {}; coins.push(s.coin); }
+      byCoin[s.coin].sett = s;
+    });
+    function cell(x) {
+      return x ? '<td class="st ' + STATUS_CLASS[x.status] + '">' + x.status + '</td>'
+               : '<td class="st unknown">—</td>';
+    }
+    function cover(x) {
+      return x ? age(x.age_s) + ' · ' + pct(x.coverage_1h, 0) : '—';
+    }
+    var books = '<table class="carry-books"><thead><tr><th>Coin</th>' +
+      '<th>Spot book</th><th title="Age of the newest book · share of the last hour recorded">Age · 1h</th>' +
+      '<th>Perp book</th><th>Age · 1h</th>' +
+      '<th>Settlements</th><th>Last recorded</th></tr></thead><tbody>' +
+      coins.map(function (c) {
+        var r = byCoin[c], s = r.sett;
+        return '<tr data-coin="' + esc(c) + '"><td class="contract">' + esc(c) + '</td>' +
+          cell(r.SPOT) + '<td>' + cover(r.SPOT) + '</td>' +
+          cell(r.SWAP) + '<td>' + cover(r.SWAP) + '</td>' +
+          cell(s) + '<td>' + (s && s.last_settlement
+            ? s.last_settlement.replace('T', ' ').substr(0, 16) : '—') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+    var errs = (h.errors || []).length
+      ? '<div class="carry-errors"><b>Last run reported:</b><ul>' + h.errors.map(function (e) {
+          return '<li>' + esc(e.where + ': ' + e.message) + '</li>';
+        }).join('') + '</ul></div>'
+      : '';
+    document.querySelector('.carry-recorder .grid').innerHTML =
+      '<table class="carry-summary"><tbody>' + rows + '</tbody></table>' +
+      books + errs;
+  }
+
+  function renderChrome(d) {
+    var h = d.health;
+    var badge = el('link-badge');
+    badge.className = 'link ' + STATUS_CLASS[h.status];
+    badge.textContent = 'Recorder ' + h.status;
+    badge.title = h.why;
+    var banner = el('recorder-banner');
+    var loud = h.status === 'DOWN' || h.status === 'UNKNOWN';
+    banner.classList.toggle('hidden', !loud);
+    if (loud) banner.textContent = 'RECORDER ' + h.status + ' — ' + h.why + '.';
+    var now = Date.parse(d.now);
+    el('mkt-strip').innerHTML = d.next_settlement
+      ? '<span class="mkt-chip open" title="Read from OKX, not assumed"><b>OKX funding</b> ' +
+        hhmm(d.next_settlement) + ' · in ' + until(d.next_settlement, now) + '</span>'
+      : '<span class="mkt-chip off"><b>OKX funding</b> —</span>';
+  }
+
+  function render() {
+    var d = state.data;
+    if (state.failed) {
+      var banner = el('recorder-banner');
+      banner.classList.remove('hidden');
+      banner.textContent = 'DESK CANNOT REACH ITS SERVER — ' + state.failed + '. Readings below are stale.';
+      el('link-badge').className = 'link unknown';
+      el('link-badge').textContent = 'Recorder UNKNOWN';
+    }
+    if (!d) return;
+    if (!state.failed) renderChrome(d);
+    renderMarket(d);
+    renderRecorder(d);
+    el('loop-stat').textContent = 'read ' + Math.round((Date.now() - state.readAt) / 1000) + 's ago';
+  }
+
+  function poll() {
+    fetch('/api/recorder', { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (d) { state.data = d; state.readAt = Date.now(); state.failed = null; render(); })
+      .catch(function (e) { state.failed = e.message; render(); });
+  }
+
+  window.CarryDesk = { state: state, render: render, poll: poll };
+  build();
+  poll();
+  setInterval(poll, POLL_MS);
+  setInterval(render, 1000);
+})();

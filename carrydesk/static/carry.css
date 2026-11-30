@@ -1,0 +1,38 @@
+/* The carry desk's own styles. ladder.css and okx.css are Nexus's and
+ * are never edited; anything new for carry goes here. */
+
+.window.carry-market,
+.window.carry-recorder { position: absolute; }
+.window[hidden] { display: none; }
+
+.market-grid td.pos { color: #1b6b30; }
+.market-grid td.neg { color: #a02722; }
+.market-grid tr.watched td { color: #6a6a6a; }
+.market-grid tr.watched td.pos,
+.market-grid tr.watched td.neg { opacity: .8; }
+.market-grid .hint { font: 9px var(--font); color: var(--frame-muted); }
+
+.carry-note {
+  padding: 4px 6px;
+  font: 10px var(--font);
+  color: var(--frame-muted);
+  border-top: 1px solid #d5d5d5;
+}
+
+.carry-summary th { text-align: left; }
+.carry-summary td:last-child { text-align: left; font-family: var(--font); }
+.carry-cols { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; }
+
+.market-grid td.st { font: 700 10px var(--font); text-align: center; color: #fff; }
+.market-grid td.st.ok { background: #1b7a35; }
+.market-grid td.st.warn { background: #8a6b1f; }
+.market-grid td.st.bad { background: var(--ask); }
+.market-grid td.st.unknown { background: #6a6a6a; }
+
+.carry-errors {
+  max-width: 560px;
+  padding: 4px 6px;
+  font: 11px var(--font);
+  color: var(--ask);
+}
+.carry-errors ul { margin: 2px 0 0 16px; padding: 0; }
