@@ -194,3 +194,41 @@ def test_trend_moves_the_perp_to_target_and_flips_by_closing_first():
     assert book.contracts('BTC') == pytest.approx(-3)
     reduce_only = [o for o in sim.orders.values() if o['reduceOnly']]
     assert len(reduce_only) == 1 and reduce_only[0]['sz'] == pytest.approx(5)
+
+
+def test_a_slice_that_bounces_or_times_out_unfilled_is_retried_not_lost(desk):
+    sim, broker, ex, clock, alerts = desk
+    ex.start_enter('BTC', 'BTC-USDT', 'BTC-USDT-SWAP', 0.2)
+    ex.step()
+    first, = resting(sim)
+    broker.cancel('BTC-USDT', first['ordId'])          # OKX bounces the post-only
+    ex.step()
+    ex.step()
+    second, = resting(sim)                             # a new slice rests, same size
+    assert second['sz'] == pytest.approx(0.1)
+    clock.t += 200                                     # nobody hits it: slice timeout
+    ex.step()
+    ex.step()
+    third, = resting(sim)
+    assert third['sz'] == pytest.approx(0.1)
+    for _ in range(4):                                 # now it fills, slice by slice
+        for o in resting(sim):
+            sim.fill_resting(o['ordId'])
+        clock.t += 1
+        ex.step()
+    assert ex.works['BTC'].state == 'done'
+    assert ex.book.spot('BTC') == pytest.approx(0.2 * (1 - 0.0008))   # the full size, not part
+
+
+def test_float_dust_in_the_book_is_not_a_gap_and_never_unwinds_a_full_hedge(desk):
+    sim, broker, ex, clock, alerts = desk
+    enter(sim, ex, clock)
+    ex.book.add('BTC', 0.0, -7.1e-15, 'float dust from many fills')
+    assert ex.gap('BTC', 'BTC-USDT-SWAP') == 0
+    ex.start_rehedge('BTC', 'BTC-USDT', 'BTC-USDT-SWAP')
+    clock.t += 120
+    ex.step()
+    ex.step()
+    assert ex.works['BTC'].state == 'done'
+    assert ex.book.spot('BTC') > 0.19                       # nothing sold
+    assert all(k != 'naked leg unwound' for k, _ in alerts)

@@ -104,3 +104,27 @@ def test_clordids_are_ours_alphanumeric_and_short(broker):
     i = broker.new_id('e')
     assert broker.is_ours(i) and i.isalnum() and len(i) <= 32
     assert not broker.is_ours('manual1')
+
+
+def test_tgtccy_is_sent_only_on_a_market_order(sim, broker):
+    o = broker.place('BTC-USDT', 'buy', 0.01, 'post_only', price=50_000)   # would be refused with tgtCcy
+    assert broker.order('BTC-USDT', o['ord_id'])['state'] == 'live'
+    broker.place('BTC-USDT', 'buy', 0.01, 'market')                         # market: sized in coin
+    assert broker.balances()['BTC'] == pytest.approx(0.01 * (1 - 0.001))
+
+
+def test_a_cross_only_account_trades_spot_in_cross_with_autoborrow_off(sim, broker):
+    sim.spot_td_mode = 'cross'
+    broker.place('BTC-USDT', 'buy', 0.01, 'market')
+    assert broker.spot_mode == 'cross'
+    assert broker.balances()['BTC'] == pytest.approx(0.01 * (1 - 0.001))
+
+
+def test_with_autoborrow_on_it_refuses_rather_than_borrow(sim, broker):
+    sim.spot_td_mode = 'cross'
+    sim.auto_loan = True
+    with pytest.raises(OKXError) as e:
+        broker.place('BTC-USDT', 'buy', 0.01, 'market')
+    assert 'auto-borrow' in str(e.value)
+    assert broker.balances().get('BTC', 0) == 0
+    assert broker.spot_mode == 'cash'                     # control: nothing switched

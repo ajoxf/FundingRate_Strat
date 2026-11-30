@@ -36,6 +36,10 @@ class CarryBroker:
         self._seq = itertools.count(1)
         self._lock = threading.Lock()
         self.pos_mode = None
+        self.auto_loan = None
+        #: 'cash' until OKX says this account trades spot only in 'cross'
+        #: (multi-currency margin); then 'cross', with auto-borrow OFF.
+        self.spot_mode = 'cash'
         self._calls = []          # (ts, ok) of recent requests, for the error rate
 
     # -- ids ------------------------------------------------------------------
@@ -96,6 +100,7 @@ class CarryBroker:
             return None
         r = rows[0]
         self.pos_mode = r.get('posMode')
+        self.auto_loan = r.get('autoLoan') in (True, 'true')
         return {'acct_lv': str(r.get('acctLv')), 'pos_mode': r.get('posMode'),
                 'auto_loan': r.get('autoLoan') in (True, 'true'), 'level': r.get('level'),
                 'uid': r.get('uid')}
@@ -226,8 +231,9 @@ class CarryBroker:
                 'clOrdId': cl_ord_id or self.new_id(),
                 'sz': self._fmt(size, m['lot'])}
         if m['type'] == 'SPOT':
-            body['tdMode'] = 'cash'            # never borrow
-            body['tgtCcy'] = 'base_ccy'        # size in coin, even on a market buy
+            body['tdMode'] = self.spot_mode    # 'cash': never borrow
+            if kind == 'market':
+                body['tgtCcy'] = 'base_ccy'    # a market BUY is sized in coin, not USDT
         else:
             body['tdMode'] = 'cross'
             if self.pos_mode == 'long_short_mode':
@@ -236,8 +242,30 @@ class CarryBroker:
                 body['reduceOnly'] = True
         if price is not None:
             body['px'] = self._fmt(price, m['tick'])
-        rows = self.client.request('POST', '/api/v5/trade/order', body=body)
+        try:
+            rows = self.client.request('POST', '/api/v5/trade/order', body=body)
+        except OKXError as e:
+            if m['type'] == 'SPOT' and body['tdMode'] == 'cash' and self._cash_refused(e):
+                # Multi-currency margin trades spot in 'cross'. That is only
+                # safe with auto-borrow OFF: then a shortfall is refused, never
+                # borrowed. Read it fresh; refuse rather than guess.
+                self.account()
+                if self.auto_loan is not False:
+                    raise OKXError(f'{e} - and auto-borrow is not confirmed OFF, so the desk will '
+                                   f'not trade spot in cross mode: turn auto-borrow off', e.code, e.s_code)
+                log.warning('OKX refused spot tdMode=cash (%s); using cross with auto-borrow off', e)
+                self.spot_mode = 'cross'
+                body['tdMode'] = 'cross'
+                rows = self.client.request('POST', '/api/v5/trade/order', body=body)
+            else:
+                raise
         return {'ord_id': rows[0]['ordId'], 'cl_ord_id': body['clOrdId']}
+
+    @staticmethod
+    def _cash_refused(e):
+        text = str(e).lower()
+        return (e.s_code in ('51000', '51010') or e.code in ('51000', '51010')) and \
+            ('tdmode' in text or 'account mode' in text or 'trade mode' in text)
 
     def amend(self, inst, ord_id, price):
         m = self.meta(inst)

@@ -152,3 +152,13 @@ def test_shutdown_sweeps_our_working_orders():
     co.stop()
     assert live_orders(sim) == []
     assert co.modes['BTC'] == OFF
+
+
+def test_live_is_refused_on_an_account_holding_a_short_it_did_not_open_and_says_which():
+    sim, broker, co, alerts = make()
+    broker.place('BTC-USDT-SWAP', 'sell', 5, 'market')          # opened by hand on OKX
+    co.start()
+    co.tick()
+    ok, why = co.set_mode('BTC', LIVE, 'LIVE BTC')
+    assert not ok and 'BTC-USDT-SWAP' in why and 'did not open' in why
+    assert sim.positions['BTC-USDT-SWAP']['pos'] == pytest.approx(-5)   # never touched

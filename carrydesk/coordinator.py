@@ -133,7 +133,11 @@ class Coordinator:
         if not self.ready:
             return 'the desk is not ready: ' + '; '.join(self.problems or ['not started'])
         if not self.reconciler.complete:
-            return 'recovery has not confirmed the book against OKX yet'
+            rep = self.reconciler.report or {}
+            found = (rep.get('unexplained') or []) + (rep.get('issues') or [])
+            return ('the desk has not matched its book to OKX yet' +
+                    (': ' + '; '.join(found) + ' - close or explain it on OKX first' if found
+                     else (' (OKX could not be read)' if rep.get('state') == 'unknown' else '')))
         if self.executor.busy(coin):
             return f'{coin} has an order in flight'
         if self.book.get(f'manual:{coin}') == '1':

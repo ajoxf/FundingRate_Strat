@@ -172,6 +172,8 @@ class Executor:
         if state is None:
             return                            # unknown, not unfilled: look again next step
         if state['state'] in ('filled', 'canceled'):
+            if state['filled'] <= 0:
+                w.slice_no -= 1          # nothing filled (post-only bounce): try the slice again
             w.order = None
             return
         if now - w.placed_at > self.cfg.slice_timeout_sec:
@@ -212,7 +214,10 @@ class Executor:
         want = self.broker.contracts_for(perp, self.book.spot(coin))
         if want is None:
             return None
-        return want - self.book.contracts(coin)
+        # Rounded to the lot: float dust (7e-15 contracts) is not a gap, and
+        # treating it as one would "unwind" a hedge that is complete.
+        lot = self.broker.meta(perp)['lot']
+        return round((want - self.book.contracts(coin)) / lot) * lot
 
     def _hedge(self, w, now):
         """Restore the invariant after spot fills: short what is unhedged."""
@@ -316,6 +321,8 @@ class Executor:
         if state is None:
             return
         if state['state'] in ('filled', 'canceled'):
+            if state['filled'] <= 0:
+                w.slice_no -= 1          # nothing filled (post-only bounce): try the slice again
             w.order = None
             return
         if now - w.placed_at > self.cfg.slice_timeout_sec:
@@ -382,9 +389,12 @@ class Executor:
     def _cancel_resting(self, w):
         if w.order is None:
             return
+        filled_before = w.order_filled
         try:
             self.broker.cancel(w.spot, w.order['ord_id'])
         except OKXError as e:
             w.notes.append(str(e))            # already filled or gone; the count reads it
         self._count_spot_fills(w)
+        if w.order_filled <= 0 and filled_before <= 0 and w.state == 'working' and not w.urgent:
+            w.slice_no -= 1              # timed out unfilled: the slice is tried again, not lost
         w.order = None

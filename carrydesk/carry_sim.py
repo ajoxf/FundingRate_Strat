@@ -41,6 +41,10 @@ def _refuse(s_code, s_msg, rows=None):
     return {'code': '1', 'msg': 'Operation failed.', 'data': [row]}
 
 
+def ord_type_of(body):
+    return body.get('ordType')
+
+
 class SimOKX:
     def __init__(self, usdt=50_000.0, tier='standard', pos_mode='net_mode',
                  acct_lv='3', prices=None):
@@ -61,6 +65,8 @@ class SimOKX:
         self.now_ms = int(time.time() * 1000)
         self.deposits_open = True
         self.perm = 'read_only,trade'
+        self.spot_td_mode = 'cash'       # set 'cross' to act as a multi-currency account
+        self.auto_loan = False
         self.settled = {'BTC-USDT-SWAP': [0.00005] * 30, 'ETH-USDT-SWAP': [0.00004] * 30}
         self.closes = {}              # instId -> [daily closes], oldest first
         self._ids = itertools.count(1000)
@@ -114,7 +120,7 @@ class SimOKX:
                  '0', '0', '0', '1'] for i, x in enumerate(c)][::-1])
                 if (c := self.closes.get(params['instId'])) is not None else _ok([]),
             ('GET', '/api/v5/account/config'): lambda: _ok([{
-                'acctLv': self.acct_lv, 'posMode': self.pos_mode, 'autoLoan': False,
+                'acctLv': self.acct_lv, 'posMode': self.pos_mode, 'autoLoan': self.auto_loan,
                 'uid': '42', 'perm': self.perm, 'level': 'Lv1' if self.tier == 'standard' else 'Lv5'}]),
             ('GET', '/api/v5/account/balance'): self._balance,
             ('GET', '/api/v5/account/positions'): self._positions,
@@ -205,8 +211,10 @@ class SimOKX:
         if inst in self.refuse_inst:
             return _refuse(*self.refuse_inst[inst])
         spot = meta['instType'] == 'SPOT'
-        if spot and body.get('tdMode') != 'cash':
-            return _refuse('51000', 'Parameter tdMode error (this account trades spot in cash).')
+        if spot and body.get('tdMode') != self.spot_td_mode:
+            return _refuse('51000', f"Parameter tdMode error (this account trades spot in {self.spot_td_mode}).")
+        if spot and body.get('tgtCcy') and ord_type_of(body) != 'market':
+            return _refuse('51000', 'Parameter tgtCcy error: only for spot market orders.')
         side, ord_type = body['side'], body['ordType']
         sz = float(body['sz'])
         if sz < meta['minSz'] - 1e-12:
