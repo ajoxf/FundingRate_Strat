@@ -50,6 +50,7 @@
     { id: 'risk', title: 'Risk · account (carry + trend)', left: 944, top: 30, w: 448 },
     { id: 'paper', title: 'Paper book (Phase 3)', left: 944, top: 300, w: 448 },
     { id: 'trend', title: 'Trend sleeve · 28-day · 0.15x', left: 8, top: 470, w: 460 },
+    { id: 'exchanges', title: 'Exchanges — accounts, recorder, alerts', left: 60, top: 40, w: 1260, hidden: true },
     { id: 'market', title: 'Funding & basis', left: 8, top: 30, hidden: true },
     { id: 'recorder', title: 'Recorder', left: 8, top: 330, hidden: true },
   ];
@@ -121,6 +122,7 @@
       if (w.hidden) toggle(w.id, false);
     });
     el('tidy').addEventListener('click', tidy);
+    el('open-exchanges').addEventListener('click', openExchanges);
   }
 
   // -- rendering ----------------------------------------------------------
@@ -295,7 +297,8 @@
     var st = desk.status;
     if (!st || !st.connected) {
       g.innerHTML = '<div class="algo-head">' + seg('OFF', coin) + '<span class="hint">' +
-        esc(st ? st.why : 'reading the desk…') + '</span></div>' + paperNote(coin);
+        esc(st ? st.why : 'reading the desk…') + '</span></div>' + paperNote(coin) +
+        '<div class="btnrow"><span class="b blue" data-open="exchanges">Open Exchanges</span></div>';
       return;
     }
     var mode = st.modes[coin] || 'OFF';
@@ -408,6 +411,7 @@
       if (mode === 'LIVE') return confirmLive(target);
       return target === 'TREND' ? post('/api/trend', { mode: mode }) : post('/api/mode', { coin: target, mode: mode });
     }
+    if (e.target.closest('[data-open=exchanges]')) return openExchanges();
     var a = e.target.closest('[data-act]');
     if (!a) return;
     var win = a.closest('section');
@@ -433,7 +437,11 @@
 
   function pollDesk() {
     fetch('/api/desk', { cache: 'no-store' }).then(function (r) { return r.json(); })
-      .then(function (d) { desk.status = d; renderDesk(); updateMode(); })
+      .then(function (d) {
+        desk.status = d; renderDesk(); updateMode();
+        // First start with no key: open Exchanges once, like Nexus.
+        if (!d.connected && !desk.offered) { desk.offered = true; openExchanges(); }
+      })
       .catch(function () { desk.status = { connected: false, why: 'the desk server did not answer' }; renderDesk(); });
   }
 
@@ -450,6 +458,105 @@
     b.className = 'link ' + (live.length ? 'ok' : 'unknown');
     b.textContent = live.length ? 'LIVE · ' + live.join(' ') : 'no coin LIVE';
   }
+
+
+  // -- Exchanges: everything the trader sets, without opening .env ----------
+
+  var SECTIONS = {
+    carry: { title: 'Carry sub-account', fields: [
+      ['demo', 'Mode', 'mode'], ['api_key', 'API key', 'secret'], ['secret', 'Secret key', 'secret'],
+      ['passphrase', 'Passphrase', 'secret']] },
+    trend: { title: 'Trend sub-account (optional)', fields: [
+      ['api_key', 'API key', 'secret'], ['secret', 'Secret key', 'secret'], ['passphrase', 'Passphrase', 'secret']] },
+    recorder: { title: 'Recorder database', fields: [['url', 'Connection string (carry_reader)', 'secret']] },
+    telegram: { title: 'Telegram alerts (optional)', fields: [
+      ['token', 'Bot token', 'secret'], ['users', 'Allowed chat ids (comma separated)', 'text']] },
+    paper: { title: 'Paper mode', fields: [['start', 'Paper book starts (UTC date)', 'date']] },
+  };
+
+  function placeholder(v, label) {
+    if (v && v.saved) return 'saved' + (v.ends ? ' · ends ' + v.ends : '') + ' — leave blank to keep';
+    return 'paste your ' + label.toLowerCase();
+  }
+
+  function renderExchanges(data) {
+    var g = grid('exchanges');
+    var vals = data.values || {};
+    var notReady = [];
+    if (data.problem) notReady.push(data.problem);
+    (data.desk_problems || []).forEach(function (p) { notReady.push(p); });
+    var html = '<div class="sec ' + (data.ready ? 'ready-ok' : 'ready-no') + '"><b>' +
+      (data.ready ? 'READY' : 'NOT READY') + '</b> ' +
+      (data.ready ? 'the carry account is connected and checked' : esc(notReady.join('; ') || 'not connected yet')) +
+      (data.live ? ' · <b>a coin is LIVE: turn it OFF to change settings</b>' : '') + '</div>';
+    Object.keys(SECTIONS).forEach(function (key) {
+      var sec = SECTIONS[key], v = vals[key] || {};
+      html += '<div class="sec" data-section="' + key + '"><h4>' + esc(sec.title) + '</h4><table class="xch"><tr>';
+      sec.fields.forEach(function (f) {
+        var name = f[0], label = f[1], kind = f[2], cur = v[name];
+        html += '<td><label class="hint">' + esc(label) + '</label><br>';
+        if (kind === 'mode') {
+          html += '<select data-f="demo"><option value="true"' + (cur !== 'false' ? ' selected' : '') +
+            '>Demo trading</option><option value="false"' + (cur === 'false' ? ' selected' : '') +
+            '>LIVE</option></select>';
+        } else if (kind === 'secret') {
+          html += '<input type="password" autocomplete="off" data-f="' + name + '" placeholder="' +
+            esc(placeholder(cur, label)) + '">';
+        } else {
+          html += '<input type="' + (kind === 'date' ? 'date' : 'text') + '" data-f="' + name + '" value="' +
+            esc(cur || '') + '">';
+        }
+        html += '</td>';
+      });
+      html += '<td class="xbtns"><span class="b green" data-x="save">Save</span>' +
+        (key === 'paper' ? '' : ' <span class="b blue" data-x="test">Test</span>') + '</td></tr></table>' +
+        '<div class="xresult"></div></div>';
+    });
+    html += '<div class="note"><b>To connect OKX:</b> on the OKX website or app, open the <b>carry sub-account</b>, then ' +
+      'Profile &gt; API &gt; Create API key. Tick <b>Read</b> and <b>Trade</b> (never Withdraw), add this PC’s IP, choose a ' +
+      'passphrase. Paste the three values above, choose the Mode (a key made under Demo trading only works with ' +
+      'Mode = Demo trading), press <b>Save</b>, then <b>Test</b>. The account must be in <b>Multi-currency margin</b> ' +
+      'mode with auto-borrow off. Keys are kept on this PC only and never shown again. Saving restarts the desk with ' +
+      'every coin OFF.</div>';
+    g.innerHTML = html;
+  }
+
+  function openExchanges() {
+    toggle('exchanges', true);
+    fetch('/api/settings', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(renderExchanges);
+  }
+
+  function formValues(sec) {
+    var out = {};
+    sec.querySelectorAll('[data-f]').forEach(function (i) { out[i.dataset.f] = i.value; });
+    return out;
+  }
+
+  document.addEventListener('click', function (e) {
+    var x = e.target.closest('[data-x]');
+    if (!x || !x.closest('.carry-exchanges')) return;
+    var sec = x.closest('[data-section]');
+    var key = sec.dataset.section, out = sec.querySelector('.xresult');
+    if (x.dataset.x === 'save') {
+      out.innerHTML = '<span class="hint">saving…</span>';
+      fetch('/api/settings/' + key, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                      body: JSON.stringify(formValues(sec)) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { toast(j.message, !j.ok); if (j.ok) openExchanges(); else out.textContent = j.message; pollDesk(); });
+    } else if (x.dataset.x === 'test') {
+      out.innerHTML = '<span class="hint">testing…</span>';
+      fetch('/api/settings/' + key + '/test', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify(formValues(sec)) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          out.innerHTML = '<table class="chk"><tbody>' + (j.lines || []).map(function (l) {
+            return '<tr><td class="' + (l.level === 'ok' ? 'ok' : l.level === 'warn' ? 'off' : 'no') + '">' +
+              (l.level === 'ok' ? 'PASS' : l.level === 'warn' ? 'NOTE' : 'FAIL') + '</td><td class="l">' + esc(l.check) +
+              '</td><td>' + esc(l.detail) + '</td></tr>';
+          }).join('') + '</tbody></table>';
+        });
+    }
+  });
 
   function render() {
     var d = state.data;
@@ -477,7 +584,8 @@
       .catch(function (e) { state.failed = e.message; render(); });
   }
 
-  window.CarryDesk = { state: state, render: render, poll: poll, desk: desk, renderDesk: renderDesk };
+  window.CarryDesk = { state: state, render: render, poll: poll, desk: desk, renderDesk: renderDesk,
+                       openExchanges: openExchanges };
   build();
   poll();
   pollDesk();

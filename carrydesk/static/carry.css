@@ -77,3 +77,19 @@
 .toast.bad{background:var(--ask)}
 .algo .seg span{cursor:pointer}
 .mini{font:11px var(--mono)}
+table.xch td{vertical-align:top;border:0;padding:2px 6px;text-align:left}
+table.xch input{font:12px var(--mono);width:220px;padding:2px}
+table.xch input[data-f=url]{width:560px}
+table.xch select{font:12px var(--font)}
+table.xch td.xbtns{white-space:nowrap;vertical-align:bottom}
+.ready-ok{background:#e6f4e9;font:12px var(--font)}
+.ready-no{background:#fff1dc;font:12px var(--font)}
+.xresult table td{white-space:normal}
+.window.carry-exchanges{z-index:30;background:var(--chrome, #ececec);box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.carry-exchanges .grid{background:#f7f7f7}
+table.xch input,table.xch select{text-align:left;font:12px var(--mono);height:22px;box-sizing:border-box}
+table.xch input::placeholder{font:11px var(--font);color:#8a8a8a}
+table.xch td{padding:3px 8px}
+.xbtns .b{display:inline-block;font:700 11px var(--font);padding:4px 14px;border:1px solid #555;border-radius:2px;color:#fff;margin-left:4px}
+.carry-exchanges .sec h4{margin-top:2px}
+table.xch select{min-width:150px}

@@ -9,6 +9,26 @@ It holds **spot BTC/ETH and shorts the same quantity of the perpetual**, so pric
 
 An optional **trend sleeve** (28-day, 0.15× capital) trades BTC/ETH perps on its own sub-account. It is directional, and it is OFF unless you switch it on.
 
+## Setting it up: the Exchanges window
+
+Everything is set inside the application. Nobody needs to open a file.
+
+- On the first start, the **Exchanges** window opens by itself. You can reopen it any time with the **Exchanges** button on the taskbar.
+- **Carry sub-account** (required):
+  1. Choose **Mode**: *Demo trading* or *LIVE*.
+  2. Paste the **API key**, **Secret key** and **Passphrase**.
+  3. Press **Test**. Every line should say PASS.
+  4. Press **Save**.
+- **Test** checks, in OKX's own words:
+  - that OKX answers and this PC's clock is right;
+  - that the key fits the Mode;
+  - that the key can trade and cannot withdraw;
+  - multi-currency margin, net position mode, auto-borrow off;
+  - the fee tier and equity.
+- **Trend sub-account** (optional), **Recorder database** (for paper mode), **Telegram alerts** (optional) and the **paper start date** are set the same way.
+- Saved keys are kept on this PC only and never shown again: you see only "saved · ends 7f9e". Leave a field blank to keep what is saved.
+- Saving restarts the desk with every coin OFF. Settings **cannot be changed while anything is LIVE**: switch it OFF first.
+
 ## Starting and stopping
 
 | To | Do |

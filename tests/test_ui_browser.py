@@ -56,6 +56,9 @@ def desk(browser):
 def load(page):
     page.goto(page.url_base)
     page.wait_for_selector('.carry-recorder .grid table', state='attached')
+    page.wait_for_timeout(300)
+    if page.locator('.carry-exchanges').is_visible():   # opens by itself with no key
+        page.click('.carry-exchanges .winbtn.close')
 
 
 def test_an_unreadable_recorder_is_loud_and_unknown(desk):
@@ -155,3 +158,51 @@ def test_live_needs_the_typed_words_on_the_screen_too(live_desk):
     page.click('#taskbar [data-act=kill]')
     page.wait_for_function("() => !document.querySelector('#mode-badge').textContent.includes('BTC')")
     assert co.modes['BTC'] == 'OFF'
+
+
+def test_keys_are_entered_on_the_exchanges_window_not_in_a_file(browser, tmp_path, monkeypatch):
+    import os
+    from carrydesk import settings
+    from carrydesk.carry_sim import SimOKX
+    from carrydesk.okx_api import OKXClient
+    from carrydesk.runtime import Runtime
+    from werkzeug.serving import make_server
+    env_path = tmp_path / '.env'
+    env_path.write_text('')
+    monkeypatch.setattr(settings, 'ENV_PATH', env_path)
+    names = [n for sec in settings.FIELDS.values() for n, _ in sec.values()]
+    for n in names:
+        monkeypatch.delenv(n, raising=False)
+    sim = SimOKX(usdt=50_000)
+    rt = Runtime(env=os.environ, book_dir=tmp_path / 'data',
+                 client_factory=lambda env, prefix='OKX': (
+                     OKXClient('k', 's', 'p', transport=sim) if env.get(f'{prefix}_API_KEY') else None))
+    rt.build()
+    httpd = make_server('127.0.0.1', 0, create_app(runtime=rt), threaded=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    page = browser.new_page(viewport={'width': 1400, 'height': 900})
+    try:
+        page.goto(f'http://127.0.0.1:{httpd.server_port}')
+        # No key yet: Exchanges opens by itself, NOT READY.
+        page.wait_for_selector('.carry-exchanges [data-section=carry] input[data-f=api_key]')
+        assert 'NOT READY' in page.inner_text('.carry-exchanges')
+        sec = '.carry-exchanges [data-section=carry] '
+        page.fill(sec + 'input[data-f=api_key]', 'key-abcd')
+        page.fill(sec + 'input[data-f=secret]', 'secret-xyz')
+        page.fill(sec + 'input[data-f=passphrase]', 'phrase')
+        page.click(sec + '[data-x=test]')
+        page.wait_for_selector(sec + '.xresult table')
+        assert 'FAIL' not in page.inner_text(sec + '.xresult')
+        page.click(sec + '[data-x=save]')
+        page.wait_for_function("() => document.querySelector('.carry-exchanges').innerText.includes('READY') "
+                               "&& !document.querySelector('.carry-exchanges').innerText.includes('NOT READY')")
+        assert 'OKX_API_KEY=key-abcd' in env_path.read_text()
+        # The secret is never shown back, only that it is saved.
+        assert 'secret-xyz' not in page.content()
+        assert 'ends abcd' in page.get_attribute(sec + 'input[data-f=api_key]', 'placeholder')
+        page.wait_for_function("() => document.querySelector('#mode-badge').textContent.includes('no coin LIVE')")
+    finally:
+        page.close()
+        httpd.shutdown()
+        for n in names:
+            os.environ.pop(n, None)

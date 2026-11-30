@@ -69,11 +69,21 @@ def market_rows(perps):
     return rows
 
 
-def create_app(store, clock=None, desk=None, paper=None):
+def create_app(store=None, clock=None, desk=None, paper=None, runtime=None):
     app = Flask(__name__)
     app.config['TEMPLATES_AUTO_RELOAD'] = True
     now = clock or (lambda: datetime.now(timezone.utc))
     asset_version = str(int(datetime.now().timestamp()))
+
+    # The engine can be rebuilt (settings saved): always read the current one.
+    def _store():
+        return runtime.store if runtime else store
+
+    def _desk():
+        return runtime.desk if runtime else desk
+
+    def _paper():
+        return runtime.paper if runtime else paper
 
     @app.get('/')
     def index():
@@ -82,7 +92,8 @@ def create_app(store, clock=None, desk=None, paper=None):
     @app.get('/api/recorder')
     def recorder():
         t = now()
-        snap = store.snapshot()
+        st = _store()
+        snap = st.snapshot() if st is not None else None
         report = health.assess(snap, t)
         perps = (snap or {}).get('perps') or []
         return jsonify(_plain({
@@ -95,14 +106,17 @@ def create_app(store, clock=None, desk=None, paper=None):
 
     @app.get('/api/desk')
     def desk_status():
+        desk = _desk()
         if desk is None:
-            return jsonify({'connected': False,
-                            'why': 'no OKX key in .env: the desk shows the market and paper only'})
+            why = (runtime.problem if runtime and runtime.problem else
+                   'no OKX key saved: open Exchanges to add one')
+            return jsonify({'connected': False, 'why': why})
         return jsonify(_plain({'connected': True, **desk.status()}))
 
     @app.get('/api/paper')
     def paper_book():
-        p = paper() if paper else None
+        pf = _paper()
+        p = pf() if pf else None
         return jsonify(_plain(p or {'days': [], 'summary': None, 'why': 'paper not available'}))
 
     def _answer(result):
@@ -110,21 +124,22 @@ def create_app(store, clock=None, desk=None, paper=None):
         return jsonify({'ok': ok, 'message': message}), (200 if ok else 409)
 
     def _need_desk():
-        return (jsonify({'ok': False, 'message': 'no OKX key in .env'}), 409) if desk is None else None
+        return (jsonify({'ok': False, 'message': 'no OKX key saved: open Exchanges to add one'}),
+                409) if _desk() is None else None
 
     @app.post('/api/mode')
     def set_mode():
         if (r := _need_desk()):
             return r
         b = request.get_json(force=True, silent=True) or {}
-        return _answer(desk.set_mode(b.get('coin'), b.get('mode'), b.get('confirm')))
+        return _answer(_desk().set_mode(b.get('coin'), b.get('mode'), b.get('confirm')))
 
     @app.post('/api/trend')
     def set_trend():
         if (r := _need_desk()):
             return r
         b = request.get_json(force=True, silent=True) or {}
-        return _answer(desk.set_trend_mode(b.get('mode'), b.get('confirm')))
+        return _answer(_desk().set_trend_mode(b.get('mode'), b.get('confirm')))
 
     @app.post('/api/enter')
     def manual_enter():
@@ -135,21 +150,79 @@ def create_app(store, clock=None, desk=None, paper=None):
             usd = float(b.get('usd'))
         except (TypeError, ValueError):
             return jsonify({'ok': False, 'message': 'size in USD is required'}), 400
-        return _answer(desk.manual_enter(b.get('coin'), usd))
+        return _answer(_desk().manual_enter(b.get('coin'), usd))
 
     @app.post('/api/exit')
     def manual_exit():
         if (r := _need_desk()):
             return r
         b = request.get_json(force=True, silent=True) or {}
-        return _answer(desk.manual_exit(b.get('coin'), urgent=bool(b.get('urgent'))))
+        return _answer(_desk().manual_exit(b.get('coin'), urgent=bool(b.get('urgent'))))
 
     @app.post('/api/kill')
     def kill():
         if (r := _need_desk()):
             return r
-        desk.kill('KILL pressed on the desk')
+        _desk().kill('KILL pressed on the desk')
         return jsonify({'ok': True, 'message': 'everything OFF; closing at market'})
+
+    # -- Exchanges: everything the trader sets, without opening .env -------
+
+    @app.get('/api/settings')
+    def get_settings():
+        from . import settings
+        return jsonify({'values': settings.masked(), 'live': bool(runtime and runtime.anything_live()),
+                        'problem': runtime.problem if runtime else None,
+                        'ready': bool(_desk() and _desk().ready),
+                        'desk_problems': _desk().problems if _desk() else []})
+
+    @app.post('/api/settings/<section>')
+    def save_settings(section):
+        from . import settings
+        if runtime is None:
+            return jsonify({'ok': False, 'message': 'settings are saved by the running desk'}), 409
+        if runtime.anything_live():
+            return jsonify({'ok': False, 'message': 'turn every coin and the trend sleeve OFF '
+                                                    'before changing settings'}), 409
+        body = request.get_json(force=True, silent=True) or {}
+        try:
+            settings.save(section, body)
+        except ValueError as e:
+            return jsonify({'ok': False, 'message': str(e)}), 400
+        return _answer(runtime.reload())
+
+    @app.post('/api/settings/<section>/test')
+    def test_settings(section):
+        from . import checks, settings
+        body = request.get_json(force=True, silent=True) or {}
+        env = dict(os.environ)
+        for field, (name, secret) in settings.FIELDS.get(section, {}).items():
+            v = body.get(field)
+            if isinstance(v, bool):
+                v = 'true' if v else 'false'
+            if v not in (None, ''):
+                env[name] = str(v).strip()
+        if section in ('carry', 'trend'):
+            from .config import ConfigError, demo_mode
+            factory = runtime.client_factory if runtime else None
+            if factory is None:
+                from .config import okx_client as factory
+            try:
+                client = factory(env, 'OKX' if section == 'carry' else 'OKX_TREND')
+                demo = demo_mode(env)
+            except ConfigError as e:
+                return jsonify({'lines': [{'check': 'Settings', 'ok': False, 'level': 'fail',
+                                           'detail': str(e)}]})
+            if client is None:
+                return jsonify({'lines': [{'check': 'Key', 'ok': False, 'level': 'fail',
+                                           'detail': 'enter the API key, secret key and passphrase'}]})
+            return jsonify({'lines': checks.check_okx(client, demo, role=section)})
+        if section == 'recorder':
+            return jsonify({'lines': checks.check_recorder(env.get('RECORDER_DATABASE_URL', ''))})
+        if section == 'telegram':
+            return jsonify({'lines': checks.check_telegram(env.get('TELEGRAM_BOT_TOKEN'),
+                                                          env.get('TELEGRAM_ALLOWED_USERS'))})
+        return jsonify({'lines': []}), 404
 
     return app
 
@@ -180,46 +253,16 @@ def main():
     import logging
     import sys
     import threading
-    import time as _time
-    from .carrybook import Book
-    from .config import ROOT, ConfigError, load_env, okx_client
-    from .store import RecorderStore
-    from .telegram import alert_sink
+    from .config import load_env
+    from .runtime import Runtime
     logging.basicConfig(level=logging.INFO)
     load_env()
-    env = os.environ
-    url = env.get('RECORDER_DATABASE_URL', '')
-    try:
-        carry_client = okx_client(env, 'OKX')
-        trend_client = okx_client(env, 'OKX_TREND')
-    except ConfigError as e:
-        sys.exit(f'Not starting: {e}')
-    desk = None
-    if carry_client:
-        from .broker import CarryBroker
-        from .coordinator import Coordinator
-        (ROOT / 'data').mkdir(exist_ok=True)
-        desk = Coordinator(
-            CarryBroker(carry_client), Book(str(ROOT / 'data' / 'carry_book.db')),
-            trend_broker=CarryBroker(trend_client, prefix='ct') if trend_client else None,
-            trend_book=Book(str(ROOT / 'data' / 'trend_book.db')) if trend_client else None,
-            alert=alert_sink(env))
-        desk.start()
-        atexit.register(desk.stop)
-
-        def loop():
-            while True:
-                try:
-                    desk.tick()
-                except Exception:  # noqa: BLE001 - the loop must never die
-                    logging.exception('desk loop')
-                _time.sleep(1.0)
-        threading.Thread(target=loop, daemon=True, name='desk').start()
-    start = env.get('PAPER_START', '2026-11-30')
-    start_ms = int(datetime.strptime(start, '%Y-%m-%d').replace(tzinfo=timezone.utc).timestamp() * 1000)
-    app = create_app(RecorderStore(url), desk=desk,
-                     paper=_paper_cache(url, start_ms) if url else None)
-    port = int(env.get('CARRY_PORT', DEFAULT_PORT))
+    runtime = Runtime()
+    runtime.build()
+    runtime.run_loop()
+    atexit.register(runtime.stop)
+    app = create_app(runtime=runtime)
+    port = int(os.environ.get('CARRY_PORT', DEFAULT_PORT))
     if '--no-browser' not in sys.argv:
         import webbrowser
         threading.Timer(1.5, lambda: webbrowser.open(f'http://127.0.0.1:{port}')).start()

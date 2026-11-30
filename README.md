@@ -73,14 +73,14 @@ It must pass before any commit.
 
 ## Going live (runbook)
 
-Run these steps on your own machine. Keys go in `.env` only.
+Run these steps on your own machine. Keys are entered on the desk's **Exchanges** window, which keeps them in `.env` on this PC only. Nobody needs to open the file.
 
 1. **Sub-accounts.** Create one OKX sub-account for **carry**, and optionally a second for **trend**.
    - Account mode: **multi-currency margin**.
    - Position mode: **net**.
    - Turn **autoLoan off**.
    - API keys: Read + Trade only, never Withdraw, with your IP whitelisted.
-2. **Demo first.** Make a key under *Demo trading*. Set `OKX_DEMO_MODE=true` in `.env`, then run:
+2. **Demo first.** Make a key under *Demo trading* and enter it on the desk's **Exchanges** window (Mode = Demo trading, then Test and Save). Optionally, also run:
    ```bash
    python tools/okx_demo_check.py
    ```
@@ -94,7 +94,7 @@ Run these steps on your own machine. Keys go in `.env` only.
    - SIGNALS decides and sends nothing.
    - LIVE asks you to type `LIVE BTC`.
    - KILL turns everything OFF and closes at market.
-4. **Go live.** Put the LIVE key in `.env` with `OKX_DEMO_MODE=false`, start small, and scale after the fills and funding match the paper book.
+4. **Go live.** On the **Exchanges** window, choose Mode = LIVE, paste the live key, then Test and Save. Start small, and scale after the fills and funding match the paper book.
 
 What is on by default, as approved:
 - the 5% account drawdown limit (mostly basis = freeze, otherwise flatten);

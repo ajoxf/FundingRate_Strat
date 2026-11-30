@@ -60,6 +60,7 @@ class SimOKX:
         self.funding_rate = {'BTC-USDT-SWAP': 0.00005, 'ETH-USDT-SWAP': 0.00004}
         self.now_ms = int(time.time() * 1000)
         self.deposits_open = True
+        self.perm = 'read_only,trade'
         self.settled = {'BTC-USDT-SWAP': [0.00005] * 30, 'ETH-USDT-SWAP': [0.00004] * 30}
         self.closes = {}              # instId -> [daily closes], oldest first
         self._ids = itertools.count(1000)
@@ -114,7 +115,7 @@ class SimOKX:
                 if (c := self.closes.get(params['instId'])) is not None else _ok([]),
             ('GET', '/api/v5/account/config'): lambda: _ok([{
                 'acctLv': self.acct_lv, 'posMode': self.pos_mode, 'autoLoan': False,
-                'uid': '42', 'level': 'Lv1' if self.tier == 'standard' else 'Lv5'}]),
+                'uid': '42', 'perm': self.perm, 'level': 'Lv1' if self.tier == 'standard' else 'Lv5'}]),
             ('GET', '/api/v5/account/balance'): self._balance,
             ('GET', '/api/v5/account/positions'): self._positions,
             ('GET', '/api/v5/account/trade-fee'): lambda: self._fee(params),
