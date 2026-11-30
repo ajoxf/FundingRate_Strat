@@ -45,13 +45,19 @@
   // -- windows, Nexus's markup ------------------------------------------
 
   var WINDOWS = [
-    { id: 'market', title: 'Funding & basis', left: 8, top: 30 },
-    { id: 'recorder', title: 'Recorder', left: 8, top: 330 },
+    { id: 'algo-BTC', title: 'Carry Algo · BTC', left: 8, top: 30, w: 460 },
+    { id: 'algo-ETH', title: 'Carry Algo · ETH', left: 476, top: 30, w: 460 },
+    { id: 'risk', title: 'Risk · account (carry + trend)', left: 944, top: 30, w: 448 },
+    { id: 'paper', title: 'Paper book (Phase 3)', left: 944, top: 300, w: 448 },
+    { id: 'trend', title: 'Trend sleeve · 28-day · 0.15x', left: 8, top: 470, w: 460 },
+    { id: 'market', title: 'Funding & basis', left: 8, top: 30, hidden: true },
+    { id: 'recorder', title: 'Recorder', left: 8, top: 330, hidden: true },
   ];
 
   function makeWindow(spec) {
     var node = document.createElement('section');
-    node.className = 'window market-grid floating carry-' + spec.id;
+    node.className = 'window market-grid floating algo carry-' + spec.id;
+    if (spec.w) node.style.width = spec.w + 'px';
     node.dataset.panel = spec.id;
     node.style.left = spec.left + 'px';
     node.style.top = spec.top + 'px';
@@ -99,7 +105,7 @@
       var node = document.querySelector('[data-panel="' + w.id + '"]');
       node.style.left = w.left + 'px';
       node.style.top = w.top + 'px';
-      toggle(w.id, true);
+      toggle(w.id, !w.hidden);
     });
   }
 
@@ -112,6 +118,7 @@
       tab.innerHTML = '<span class="tab-label">' + esc(w.title) + '</span>';
       tab.addEventListener('click', function () { toggle(w.id); });
       el('tabs').appendChild(tab);
+      if (w.hidden) toggle(w.id, false);
     });
     el('tidy').addEventListener('click', tidy);
   }
@@ -216,6 +223,234 @@
       : '<span class="mkt-chip off"><b>OKX funding</b> —</span>';
   }
 
+
+  // -- the desk: Algo, risk, trend, paper --------------------------------------
+
+  var desk = { status: null, paper: null };
+  var MODE_CLASS = { OFF: 'off', SIGNALS: 'sig', LIVE: 'live' };
+  var VERDICT = { enter: 'enter', resize: 'enter', hold: 'hold', exit: 'freeze', wait: 'wait' };
+
+  function grid(id) { return document.querySelector('.carry-' + id + ' .grid'); }
+  function usd(v, d) { return dash(v) ? '—' : (v < 0 ? '−$' : '$') + num(Math.abs(v), d === undefined ? 0 : d); }
+
+  function toast(text, bad) {
+    var t = document.createElement('div');
+    t.className = 'toast' + (bad ? ' bad' : '');
+    t.textContent = text;
+    document.body.appendChild(t);
+    setTimeout(function () { t.remove(); }, bad ? 9000 : 4000);
+  }
+
+  function post(path, body) {
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                         body: JSON.stringify(body || {}) })
+      .then(function (r) { return r.json().then(function (j) { return j; }); })
+      .then(function (j) { toast(j.message, !j.ok); pollDesk(); return j; })
+      .catch(function (e) { toast('the desk did not answer: ' + e.message, true); });
+  }
+
+  function confirmLive(coin) {
+    var shade = document.createElement('div');
+    shade.className = 'confirm-shade';
+    var box = document.createElement('div');
+    box.className = 'confirm-box';
+    var word = coin === 'TREND' ? 'LIVE TREND' : 'LIVE ' + coin;
+    box.innerHTML = '<h2>Turn ' + esc(coin === 'TREND' ? 'the trend sleeve' : 'the Carry Algo on ' + coin) + ' LIVE?</h2>' +
+      '<p>While LIVE, the Algo sends orders on its own, through the same executor a click uses:</p><ul>' +
+      '<li>Spot rests at the bid (maker), the perp is taken on each fill, never more than 5 s apart.</li>' +
+      '<li>Closes target the position (reduce-only). No broker-side stop on any leg, ever.</li>' +
+      '<li>No new manual orders on this coin while LIVE. Closes always work.</li>' +
+      '<li>LIVE switches OFF on every restart.</li></ul>' +
+      '<p>Type <b>' + esc(word) + '</b> to confirm:</p><input autocomplete="off">' +
+      '<div class="btnrow" style="justify-content:flex-end"><span class="b grey" data-a="no">Cancel</span>' +
+      '<span class="b green" data-a="yes">Turn LIVE on</span></div>';
+    document.body.appendChild(shade);
+    document.body.appendChild(box);
+    var input = box.querySelector('input');
+    input.focus();
+    function close() { shade.remove(); box.remove(); }
+    box.querySelector('[data-a=no]').onclick = close;
+    shade.onclick = close;
+    box.querySelector('[data-a=yes]').onclick = function () {
+      var body = coin === 'TREND' ? { mode: 'LIVE', confirm: input.value }
+                                  : { coin: coin, mode: 'LIVE', confirm: input.value };
+      post(coin === 'TREND' ? '/api/trend' : '/api/mode', body);
+      close();
+    };
+  }
+
+  function seg(current, target) {
+    return '<span class="seg" data-target="' + target + '">' + ['OFF', 'SIGNALS', 'LIVE'].map(function (m) {
+      return '<span data-mode="' + m + '" class="' + (m === current ? 'on ' + MODE_CLASS[m] : '') + '">' + m + '</span>';
+    }).join('') + '</span>';
+  }
+
+  function lastSignal(st, coin) {
+    var list = (st.signals || []).filter(function (s) { return s.coin === coin && String(s.mode).indexOf('TREND') < 0; });
+    return list.length ? list[list.length - 1] : null;
+  }
+
+  function renderAlgo(coin) {
+    var g = grid('algo-' + coin);
+    var st = desk.status;
+    if (!st || !st.connected) {
+      g.innerHTML = '<div class="algo-head">' + seg('OFF', coin) + '<span class="hint">' +
+        esc(st ? st.why : 'reading the desk…') + '</span></div>' + paperNote(coin);
+      return;
+    }
+    var mode = st.modes[coin] || 'OFF';
+    var sig = lastSignal(st, coin);
+    var h = (st.holdings || {})[coin] || { spot: 0, contracts: 0 };
+    var verdict = sig ? (sig.withheld ? 'freeze' : VERDICT[sig.action] || 'wait') : 'wait';
+    var vtext = sig ? (sig.withheld ? 'WITHHELD' : sig.action.toUpperCase()) : '—';
+    var html = '<div class="algo-head">' + seg(mode, coin) +
+      '<span class="hint">' + ({ OFF: 'Off — nothing decided, nothing sent',
+                                SIGNALS: 'Signals — decides, sends nothing (paper)',
+                                LIVE: 'LIVE — the Algo sends; manual entries refused' })[mode] + '</span>' +
+      '<span class="verdict ' + verdict + '">' + esc(vtext) + '</span></div>';
+    html += '<div class="sec"><h4>Last decision — the same judge() the backtest uses</h4><table class="chk"><tbody>' +
+      (sig ? '<tr><td class="l">Action</td><td>' + esc(sig.action) + ' → target ' + pct(sig.target, 1) + ' of equity</td>' +
+             '<td class="' + (sig.sent ? 'ok' : sig.withheld ? 'no' : 'off') + '">' +
+             (sig.sent ? 'sent' : sig.withheld ? esc(sig.withheld) : 'not sent (' + esc(sig.mode) + ')') + '</td></tr>' +
+             '<tr><td class="l">Why</td><td colspan="2">' + esc(sig.reason) + '</td></tr>'
+           : '<tr><td class="l" colspan="3">No decision yet: switch to SIGNALS or LIVE.</td></tr>') +
+      '</tbody></table></div>';
+    html += '<div class="sec"><h4>Held by this desk</h4><table><tbody>' +
+      '<tr><td class="l">Spot</td><td class="mini">' + num(h.spot, 6) + ' ' + coin + '</td></tr>' +
+      '<tr><td class="l">Perp short</td><td class="mini">' + num(h.contracts, 2) + ' contracts</td></tr>' +
+      '<tr><td class="l">Order in flight</td><td>' + esc((st.working || {})[coin] || 'none') + '</td></tr>' +
+      '</tbody></table></div>';
+    html += '<div class="btnrow">' +
+      (mode === 'LIVE' ? '' : '<span class="b blue" data-act="enter">Enter (manual)…</span>') +
+      '<span class="b red" data-act="exit">Close both legs</span>' +
+      '<span class="b dark" data-act="exit-now">Close at market</span></div>';
+    g.innerHTML = html;
+  }
+
+  function paperNote(coin) {
+    return '<div class="note">Paper mode runs from the recorder without a key: see the Paper book window.</div>';
+  }
+
+  function renderRisk() {
+    var g = grid('risk');
+    var st = desk.status;
+    if (!st || !st.connected) {
+      g.innerHTML = '<div class="note">' + esc(st ? st.why : 'reading…') + '</div>';
+      return;
+    }
+    var r = st.risk || {};
+    var cls = { OK: 'ok', FREEZE: 'no', FLATTEN: 'no' }[r.action] || 'off';
+    var rec = st.reconcile || {};
+    var dd = r.drawdown, day = r.day_loss;
+    function bar(v, lim) {
+      var w = dash(v) ? 0 : Math.min(100, v / lim * 100);
+      return '<div class="bar"><i class="' + (w > 80 ? 'r' : w > 40 ? 'w' : '') + '" style="width:' + w + '%"></i></div>';
+    }
+    g.innerHTML = '<div class="sec"><table class="chk"><tbody>' +
+      '<tr><td class="l">State</td><td colspan="2"></td><td class="' + cls + '">' + esc(r.action || '—') + '</td></tr>' +
+      '<tr><td class="l">Drawdown from peak (limit 5%)</td><td>' + pct(dd) + '</td><td>' + bar(dd, 0.05) + '</td><td></td></tr>' +
+      '<tr><td class="l">Today’s loss (limit 1%)</td><td>' + pct(day) + '</td><td>' + bar(day, 0.01) + '</td><td></td></tr>' +
+      '<tr><td class="l">Book vs OKX</td><td colspan="2">' + esc(rec.state || '—') +
+        (rec.complete ? ' · recovered' : ' · recovery pending') + '</td><td></td></tr>' +
+      '</tbody></table></div>' +
+      ((r.reasons || []).length ? '<div class="note"><b>Why:</b> ' + esc(r.reasons.join('; ')) + '</div>' : '') +
+      ((st.problems || []).length ? '<div class="carry-errors">' + esc(st.problems.join('; ')) + '</div>' : '') +
+      '<div class="btnrow"><span class="b red" data-act="kill">KILL — everything OFF, close at market</span></div>' +
+      '<div class="sec"><h4>Recent alerts</h4><div class="mini">' + (st.alerts || []).slice(-6).reverse().map(function (a) {
+        return esc(new Date(a.ts * 1000).toISOString().substr(11, 8) + ' ' + a.kind + ': ' + a.text);
+      }).join('<br>') + '</div></div>';
+  }
+
+  function renderTrend() {
+    var g = grid('trend');
+    var st = desk.status;
+    var mode = st && st.connected ? st.trend_mode : 'OFF';
+    var list = st && st.signals ? st.signals.filter(function (s) { return String(s.mode).indexOf('TREND') === 0; }) : [];
+    g.innerHTML = '<div class="algo-head">' + seg(mode, 'TREND') +
+      '<span class="hint">' + (mode === 'OFF' ? 'Off — the desk is carry-only. Off after every restart.'
+                                              : mode === 'LIVE' ? 'LIVE on its own sub-account' : 'Signals only') + '</span></div>' +
+      '<table><thead><tr><th>Coin</th><th>Would be</th><th>Weight</th><th>Sent</th></tr></thead><tbody>' +
+      (list.slice(-2).map(function (s) {
+        return '<tr><td class="l">' + esc(s.coin) + '</td><td>' + esc(s.action) + '</td><td>' + pct(s.target, 1) +
+          '</td><td>' + (s.sent ? 'yes' : 'no') + '</td></tr>';
+      }).join('') || '<tr><td class="l" colspan="4">No trend decision yet (rebalances Mondays 00:00 UTC).</td></tr>') +
+      '</tbody></table>';
+  }
+
+  function renderPaper() {
+    var g = grid('paper');
+    var p = desk.paper;
+    if (!p) { g.innerHTML = '<div class="note">reading…</div>'; return; }
+    if (!p.days || !p.days.length) { g.innerHTML = '<div class="note">' + esc(p.why || 'no paper days yet: the first full day appears after 00:00 UTC') + '</div>'; return; }
+    var s = p.summary || {};
+    var rows = p.days.slice(-10).reverse().map(function (d) {
+      return '<tr><td class="l">' + esc(d.day) + '</td><td class="' + (d.funding >= 0 ? 'pos' : 'neg') + '">' + usd(d.funding, 2) +
+        '</td><td class="' + (d.basis >= 0 ? 'pos' : 'neg') + '">' + usd(d.basis, 2) + '</td><td class="neg">' + usd(-d.fees, 2) +
+        '</td><td class="' + (d.trend >= 0 ? 'pos' : 'neg') + '">' + usd(d.trend, 2) + '</td><td>' + usd(d.equity) + '</td></tr>';
+    }).join('');
+    g.innerHTML = '<div class="note">From ' + esc(p.start) + ' on REAL funding, the same engine as the backtest. ' +
+      'Return ' + pct(s.return_on_capital) + ' over ' + (s.days || 0) + ' days · max DD ' + pct(s.max_drawdown) + '</div>' +
+      '<table><thead><tr><th>Day</th><th>Funding</th><th>Basis</th><th>Fees</th><th>Trend</th><th>Equity</th></tr></thead><tbody>' +
+      rows + '</tbody></table>';
+  }
+
+  function renderDesk() {
+    ['BTC', 'ETH'].forEach(renderAlgo);
+    renderRisk();
+    renderTrend();
+    renderPaper();
+  }
+
+  document.addEventListener('click', function (e) {
+    var m = e.target.closest('.seg [data-mode]');
+    if (m) {
+      var target = m.parentNode.dataset.target, mode = m.dataset.mode;
+      if (mode === 'LIVE') return confirmLive(target);
+      return target === 'TREND' ? post('/api/trend', { mode: mode }) : post('/api/mode', { coin: target, mode: mode });
+    }
+    var a = e.target.closest('[data-act]');
+    if (!a) return;
+    var win = a.closest('section');
+    var coin = win && win.dataset.panel.indexOf('algo-') === 0 ? win.dataset.panel.substr(5) : null;
+    if (a.dataset.act === 'kill') return post('/api/kill');
+    if (a.dataset.act === 'exit') return post('/api/exit', { coin: coin });
+    if (a.dataset.act === 'exit-now') return post('/api/exit', { coin: coin, urgent: true });
+    if (a.dataset.act === 'enter') {
+      var box = document.createElement('div');
+      box.className = 'confirm-box';
+      box.innerHTML = '<h2 style="background:#24558a">Manual entry · ' + esc(coin) + '</h2>' +
+        '<p>Size in USD (spot bought; the perp is shorted on each fill):</p><input value="1000">' +
+        '<div class="btnrow" style="justify-content:flex-end"><span class="b grey" data-x="no">Cancel</span>' +
+        '<span class="b blue" data-x="yes">Enter</span></div>';
+      document.body.appendChild(box);
+      box.querySelector('[data-x=no]').onclick = function () { box.remove(); };
+      box.querySelector('[data-x=yes]').onclick = function () {
+        post('/api/enter', { coin: coin, usd: Number(box.querySelector('input').value) });
+        box.remove();
+      };
+    }
+  });
+
+  function pollDesk() {
+    fetch('/api/desk', { cache: 'no-store' }).then(function (r) { return r.json(); })
+      .then(function (d) { desk.status = d; renderDesk(); updateMode(); })
+      .catch(function () { desk.status = { connected: false, why: 'the desk server did not answer' }; renderDesk(); });
+  }
+
+  function pollPaper() {
+    fetch('/api/paper', { cache: 'no-store' }).then(function (r) { return r.json(); })
+      .then(function (d) { desk.paper = d; renderPaper(); }).catch(function () {});
+  }
+
+  function updateMode() {
+    var st = desk.status, b = el('mode-badge');
+    if (!st || !st.connected) { b.className = 'link unknown'; b.textContent = 'NO KEY · paper only'; return; }
+    var live = Object.keys(st.modes).filter(function (c) { return st.modes[c] === 'LIVE'; });
+    if (st.trend_mode === 'LIVE') live.push('TREND');
+    b.className = 'link ' + (live.length ? 'ok' : 'unknown');
+    b.textContent = live.length ? 'LIVE · ' + live.join(' ') : 'no coin LIVE';
+  }
+
   function render() {
     var d = state.data;
     if (state.failed) {
@@ -242,9 +477,13 @@
       .catch(function (e) { state.failed = e.message; render(); });
   }
 
-  window.CarryDesk = { state: state, render: render, poll: poll };
+  window.CarryDesk = { state: state, render: render, poll: poll, desk: desk, renderDesk: renderDesk };
   build();
   poll();
+  pollDesk();
+  pollPaper();
   setInterval(poll, POLL_MS);
+  setInterval(pollDesk, 2000);
+  setInterval(pollPaper, 60000);
   setInterval(render, 1000);
 })();

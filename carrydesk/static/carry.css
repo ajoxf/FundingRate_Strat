@@ -36,3 +36,44 @@
   color: var(--ask);
 }
 .carry-errors ul { margin: 2px 0 0 16px; padding: 0; }
+.window.algo{position:absolute;width:auto}
+.algo .grid{padding:0}
+.algo-head{display:flex;gap:6px;align-items:center;padding:4px 6px;border-bottom:1px solid #d5d5d5;font:11px var(--font)}
+.seg{display:inline-flex;border:1px solid #888;border-radius:2px;overflow:hidden}
+.seg span{padding:2px 8px;font:700 10px var(--font);background:linear-gradient(#fff,#e2e2e2);border-right:1px solid #aaa}
+.seg span:last-child{border-right:0}
+.seg span.on.off{background:#6a6a6a;color:#fff}
+.seg span.on.sig{background:#24558a;color:#fff}
+.seg span.on.live{background:#1b7a35;color:#fff}
+.verdict{margin-left:auto;font:700 11px var(--font);padding:2px 8px;color:#fff;border-radius:2px}
+.verdict.enter{background:#24558a}.verdict.hold{background:#1b7a35}.verdict.wait{background:#8a6b1f}.verdict.freeze{background:#a02722}
+.sec{padding:3px 6px 4px;border-bottom:1px solid #e3e3e3}
+.sec h4{margin:0 0 2px;font:700 10px var(--font);color:var(--frame-muted);text-transform:uppercase;letter-spacing:.03em}
+.sec table{width:100%}
+.market-grid .sec td.l{text-align:left;font-family:var(--font)}
+.chk td.ok{color:#1b6b30;font-weight:700}.chk td.no{color:#a02722;font-weight:700}.chk td.off{color:#8a8a8a}
+.plan{font:11px var(--mono);padding:2px 0;line-height:1.5}
+.plan b{font-family:var(--font)}
+.btnrow{display:flex;gap:6px;padding:5px 6px}
+.btnrow .b{font:700 11px var(--font);padding:3px 10px;border:1px solid #555;border-radius:2px;color:#fff}
+.b.blue{background:#24558a}.b.red{background:var(--ask)}.b.grey{background:#6a6a6a}.b.green{background:#1b7a35}.b.dark{background:#333}
+.bar{height:8px;background:#e6e6e6;border:1px solid #bbb;position:relative;min-width:120px}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:#1b7a35}
+.bar i.w{background:#8a6b1f}.bar i.r{background:var(--ask)}
+.note{font:10px var(--font);color:var(--frame-muted);padding:3px 6px}
+.algo table{width:100%;table-layout:auto}
+.market-grid.algo td{white-space:normal}
+.market-grid.algo td.l{white-space:nowrap}
+.algo .chk td:last-child{text-align:left;font-family:var(--font);font-size:10px}
+.algo .chk td:nth-child(2){font-size:10px}
+.titlebar .title{overflow:visible}
+.confirm-box{position:fixed;left:50%;top:22%;transform:translateX(-50%);width:520px;background:#fff;border:1px solid #444;box-shadow:0 8px 30px rgba(0,0,0,.45);z-index:60}
+.confirm-box h2{margin:0;padding:8px 10px;background:#1b7a35;color:#fff;font:700 13px var(--font)}
+.confirm-box p,.confirm-box li{font:12px var(--font);margin:6px 10px}
+.confirm-box input{font:12px var(--mono);margin:4px 10px;padding:3px;width:220px}
+.confirm-shade{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:55}
+.b{cursor:pointer;user-select:none}
+.toast{position:fixed;right:12px;bottom:44px;background:#333;color:#fff;font:12px var(--font);padding:6px 10px;z-index:70;max-width:460px}
+.toast.bad{background:var(--ask)}
+.algo .seg span{cursor:pointer}
+.mini{font:11px var(--mono)}

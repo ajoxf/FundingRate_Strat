@@ -201,7 +201,9 @@ def test_paper_is_the_backtest_run_forward_on_real_funding_only():
     same = bt.simulate(paper.paper_data(raw, start - 90 * DAY) | {
         c: {'hourly': {t: v for t, v in raw[c]['hourly'].items() if t >= start - 90 * DAY},
             'funding': [(t, r, 'real') for t, r in raw[c]['real'] if t >= start]}
-        for c in raw}, start, b, 50_000, CarryConfig(), TrendConfig())
+        for c in raw}, start, b, 50_000, CarryConfig(), TrendConfig(), warmup_ms=start - 90 * DAY)
     assert p['days'][-1]['equity'] == pytest.approx(same['rows'][-1]['equity'])
+    assert sum(d['fees'] for d in p['days']) > 0               # the entry fees are shown
+    assert any(d['trend'] != 0 for d in p['days'])            # the warm-up lets trend trade
     assert p['estimate_used'] is False
     assert sum(d['funding'] for d in p['days']) > 0

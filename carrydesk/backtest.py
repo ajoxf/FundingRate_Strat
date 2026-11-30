@@ -190,9 +190,11 @@ class Trend:
 
 
 def simulate(data, start_ms, end_ms, capital, carry_cfg=None, trend_cfg=None,
-             costs=STANDARD, margin=Margin()):
+             costs=STANDARD, margin=Margin(), warmup_ms=None):
     """Run the desk over [start, end]. data = {coin: {'hourly': {close_ms:
     {'spot','perp',...}}, 'funding': [(settle_ms, rate, source)]}}.
+    warmup_ms: hours from here to start_ms only feed the trend's daily
+    closes (its look-back and volatility); nothing trades or accrues.
     Returns daily rows and the final accounts."""
     coins = sorted(data)
     trend_cap = 0.0
@@ -202,9 +204,15 @@ def simulate(data, start_ms, end_ms, capital, carry_cfg=None, trend_cfg=None,
     trend = Trend(trend_cap, coins, costs) if trend_cfg else None
     funding = {c: {t: (r, s) for t, r, s in data[c]['funding']} for c in coins}
     hours = sorted(set().union(*(data[c]['hourly'] for c in coins)))
+    daily_close = {c: [] for c in coins}
+    if warmup_ms is not None:
+        for t in hours:
+            if warmup_ms <= t < start_ms and t % DAY == 0 and all(
+                    data[c]['hourly'].get(t, {}).get('perp') for c in coins):
+                for c in coins:
+                    daily_close[c].append(data[c]['hourly'][t]['perp'])
     hours = [t for t in hours if start_ms <= t <= end_ms]
     settled = {c: [] for c in coins}
-    daily_close = {c: [] for c in coins}
     prev, rows = None, []
     started = False
     for t in hours:

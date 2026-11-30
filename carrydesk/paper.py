@@ -37,10 +37,12 @@ def run(raw, start_ms, capital, carry_cfg=CarryConfig(), trend_cfg=TrendConfig()
     for coin in TRADED:          # no funding paid before the paper start
         data[coin]['funding'] = [f for f in data[coin]['funding'] if f[0] >= start_ms]
     end = max(max(d['hourly']) for d in data.values())
-    res = bt.simulate(data, start_ms, end, capital, carry_cfg, trend_cfg, costs)
+    res = bt.simulate(data, start_ms, end, capital, carry_cfg, trend_cfg, costs,
+                      warmup_ms=start_ms - history_days * bt.DAY)
     rows = res['rows']
     daily = []
-    prev = None
+    # Day one is measured from the opening capital, so the entry fees show.
+    prev = {'funding': 0.0, 'basis': 0.0, 'fees': 0.0, 'trend': 0.0}
     for r in rows:
         cur = {
             'day': datetime.fromtimestamp(r['t'] / 1000, timezone.utc).strftime('%Y-%m-%d'),
@@ -49,11 +51,10 @@ def run(raw, start_ms, capital, carry_cfg=CarryConfig(), trend_cfg=TrendConfig()
             'fees': r.get('fees', 0.0) + r.get('slip', 0.0),
             'trend': r.get('trend_equity', 0.0) - (capital * trend_cfg.size / 3 if trend_cfg else 0),
         }
-        if prev:
-            daily.append({'day': cur['day'], 'equity': cur['equity'],
-                          **{k: cur[k] - prev[k] for k in ('funding', 'basis', 'fees', 'trend')}})
+        daily.append({'day': cur['day'], 'equity': cur['equity'],
+                      **{k: cur[k] - prev[k] for k in ('funding', 'basis', 'fees', 'trend')}})
         prev = cur
-    eq = [r['equity'] for r in rows]
+    eq = [capital] + [r['equity'] for r in rows]
     return {
         'start': datetime.fromtimestamp(start_ms / 1000, timezone.utc).strftime('%Y-%m-%d'),
         'through': datetime.fromtimestamp(end / 1000, timezone.utc).isoformat(),

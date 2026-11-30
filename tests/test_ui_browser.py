@@ -27,29 +27,35 @@ def _chromium():
 
 
 @pytest.fixture(scope='module')
-def desk():
+def browser():
+    with playwright_api.sync_playwright() as pw:
+        try:
+            b = pw.chromium.launch(executable_path=_chromium())
+        except Exception as e:  # noqa: BLE001
+            pytest.skip(f'chromium unavailable: {e}')
+        yield b
+        b.close()
+
+
+@pytest.fixture(scope='module')
+def desk(browser):
     store = Store()
     app = create_app(store)
     from werkzeug.serving import make_server
     httpd = make_server('127.0.0.1', 0, app, threaded=True)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    with playwright_api.sync_playwright() as pw:
-        try:
-            browser = pw.chromium.launch(executable_path=_chromium())
-        except Exception as e:  # noqa: BLE001
-            pytest.skip(f'chromium unavailable: {e}')
-        page = browser.new_page(viewport={'width': 1400, 'height': 900})
-        page.errors = []
-        page.on('pageerror', lambda e: page.errors.append(str(e)))
-        page.url_base = f'http://127.0.0.1:{httpd.server_port}'
-        yield page, store
-        browser.close()
+    page = browser.new_page(viewport={'width': 1400, 'height': 900})
+    page.errors = []
+    page.on('pageerror', lambda e: page.errors.append(str(e)))
+    page.url_base = f'http://127.0.0.1:{httpd.server_port}'
+    yield page, store
+    page.close()
     httpd.shutdown()
 
 
 def load(page):
     page.goto(page.url_base)
-    page.wait_for_selector('.carry-recorder .grid table')
+    page.wait_for_selector('.carry-recorder .grid table', state='attached')
 
 
 def test_an_unreadable_recorder_is_loud_and_unknown(desk):
@@ -83,6 +89,7 @@ def test_a_healthy_recorder_is_quiet_and_unmeasured_renders_as_a_dash(desk):
     page.wait_for_function("() => document.querySelector('#link-badge').textContent.includes('OK')")
     assert page.errors == []
     assert not page.locator('#recorder-banner').is_visible()
+    page.click('#tabs [data-tab="market"]')            # hidden by default; open it
     row = page.locator('.carry-market tr[data-coin="BTC"] td')
     cells = row.all_inner_texts()
     assert cells[1] == '0.0050%'           # funding now
@@ -94,7 +101,57 @@ def test_a_healthy_recorder_is_quiet_and_unmeasured_renders_as_a_dash(desk):
 def test_closing_a_window_and_tidy_brings_it_back(desk):
     page, store = desk
     load(page)
-    page.click('.carry-recorder .winbtn.close')
-    assert not page.locator('.carry-recorder').is_visible()
+    page.click('.carry-algo-BTC .winbtn.close')
+    assert not page.locator('.carry-algo-BTC').is_visible()
     page.click('#tidy')
-    assert page.locator('.carry-recorder').is_visible()
+    assert page.locator('.carry-algo-BTC').is_visible()
+
+
+def test_without_a_key_the_algo_windows_say_so_and_offer_no_live(desk):
+    page, store = desk
+    load(page)
+    page.wait_for_function("() => document.querySelector('.carry-algo-BTC .hint')")
+    assert 'no OKX key' in page.inner_text('.carry-algo-BTC')
+    assert 'NO KEY' in page.inner_text('#mode-badge')
+
+
+@pytest.fixture(scope='module')
+def live_desk(browser):
+    from carrydesk.broker import CarryBroker
+    from carrydesk.carrybook import Book
+    from carrydesk.carry_sim import SimOKX
+    from carrydesk.coordinator import Coordinator
+    from carrydesk.okx_api import OKXClient
+    from werkzeug.serving import make_server
+    sim = SimOKX(usdt=50_000)
+    co = Coordinator(CarryBroker(OKXClient(transport=sim)), Book(), clock=lambda: sim.now_ms / 1000)
+    co.start()
+    co.tick()
+    httpd = make_server('127.0.0.1', 0, create_app(Store(), desk=co), threaded=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    page = browser.new_page(viewport={'width': 1400, 'height': 900})
+    page.url_base = f'http://127.0.0.1:{httpd.server_port}'
+    yield page, co
+    page.close()
+    httpd.shutdown()
+
+
+def test_live_needs_the_typed_words_on_the_screen_too(live_desk):
+    page, co = live_desk
+    load(page)
+    page.wait_for_selector('.carry-algo-BTC .seg [data-mode=LIVE]')
+    page.click('.carry-algo-BTC .seg [data-mode=LIVE]')
+    page.fill('.confirm-box input', 'live')                     # not the words
+    page.click('.confirm-box [data-a=yes]')
+    page.wait_for_selector('.toast.bad')
+    assert 'type LIVE BTC' in page.inner_text('.toast.bad')
+    assert co.modes['BTC'] == 'OFF'
+    page.click('.carry-algo-BTC .seg [data-mode=LIVE]')         # control: the right words
+    page.fill('.confirm-box input', 'LIVE BTC')
+    page.click('.confirm-box [data-a=yes]')
+    page.wait_for_function("() => document.querySelector('#mode-badge').textContent.includes('BTC')")
+    assert co.modes['BTC'] == 'LIVE'
+    assert page.locator('.carry-algo-BTC [data-act=enter]').count() == 0   # no manual entry while LIVE
+    page.click('#taskbar [data-act=kill]')
+    page.wait_for_function("() => !document.querySelector('#mode-badge').textContent.includes('BTC')")
+    assert co.modes['BTC'] == 'OFF'
