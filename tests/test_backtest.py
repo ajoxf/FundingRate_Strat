@@ -207,3 +207,38 @@ def test_paper_is_the_backtest_run_forward_on_real_funding_only():
     assert any(d['trend'] != 0 for d in p['days'])            # the warm-up lets trend trade
     assert p['estimate_used'] is False
     assert sum(d['funding'] for d in p['days']) > 0
+
+
+def lev(L):
+    return CarryConfig(weights={'BTC': L / 2, 'ETH': L / 2})
+
+
+def test_leveraged_equity_identity_includes_interest():
+    data, a, b = market(days=30, drift=0.01, basis_path=lambda h: 5 * math.sin(h / 50))
+    apr = {t: 0.10 for t in data['BTC']['hourly']}
+    res = bt.simulate(data, a, b, 50_000, lev(3), borrow_apr=apr)
+    start = res['carry'].start
+    for row in res['rows']:
+        assert row['carry_equity'] == pytest.approx(
+            identity(row, start) - row['interest'], abs=1e-6)
+
+
+def test_interest_is_borrowed_times_rate_times_time():
+    data, a, b = market(days=30, rate=0.0)
+    apr = {t: 0.10 for t in data['BTC']['hourly']}
+    res = bt.simulate(data, a, b, 50_000, lev(2), borrow_apr=apr)
+    borrowed = 50_000 * 2 - 50_000                        # about one capital borrowed
+    assert res['rows'][-1]['interest'] == pytest.approx(borrowed * 0.10 * 30 / 365, rel=0.03)
+    # Control: at 0.9x nothing is borrowed, so no interest.
+    res1 = bt.simulate(data, a, b, 50_000, lev(0.9), borrow_apr=apr)
+    assert res1['rows'][-1]['interest'] == 0
+
+
+def test_a_basis_blowout_liquidates_10x_but_not_1x():
+    blow = lambda h: 0 if h < 48 else 1200                 # perp 12% over spot
+    data, a, b = market(days=5, rate=0.0, basis_path=blow)
+    apr = {t: 0.05 for t in data['BTC']['hourly']}
+    ten = bt.simulate(data, a, b, 50_000, lev(10), borrow_apr=apr)
+    one = bt.simulate(data, a, b, 50_000, lev(0.9), borrow_apr=apr)
+    assert ten['carry'].liquidations and ten['rows'][-1]['liquidations'] == 1
+    assert not one['carry'].liquidations

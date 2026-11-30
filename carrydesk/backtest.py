@@ -48,6 +48,11 @@ class Margin:
     discount: dict = field(default_factory=lambda: {'BTC': 0.98, 'ETH': 0.98})
     mmr: dict = field(default_factory=lambda: {'BTC': 0.004, 'ETH': 0.005})
     trend_leverage: float = 3.0
+    #: Maintenance margin on borrowed USDT (leveraged carry only). An
+    #: assumption, not OKX's tier table; the leverage report varies it.
+    liability_mmr: float = 0.01
+    #: Extra cost of a forced liquidation, on top of fees (OKX's penalty).
+    liquidation_fee: float = 0.005
 
 
 STEP = {'BTC': 0.0001, 'ETH': 0.001}     # perp size step in coin (0.01 ct x ctVal)
@@ -69,7 +74,27 @@ class Carry:
         self.avgf = {c: 0.0 for c in coins}      # average perp entry
         self.out = {c: False for c in coins}
         self.funding = self.funding_real = self.fees = self.slip = self.basis = 0.0
+        self.interest = 0.0
+        self.liquidations = []
         self.trades = []
+
+    def charge_interest(self, apr, hours=1.0):
+        """Interest on USDT borrowed (cash below zero) for `hours`."""
+        if self.cash < 0 and apr:
+            cost = -self.cash * apr * hours / (365 * 24)
+            self.cash -= cost
+            self.interest += cost
+
+    def liquidate(self, px, t):
+        """Margin ran out: OKX closes everything at market, with a penalty."""
+        for c in self.qs:
+            notional = self.qs[c] * px[c]['spot']
+            if notional > 0:
+                self.trade_to(c, 0.0, px[c], t, 'LIQUIDATED')
+                pen = notional * self.margin.liquidation_fee
+                self.cash -= pen
+                self.fees += pen
+        self.liquidations.append(t)
 
     def equity(self, px):
         return self.cash + sum(self.qs[c] * px[c]['spot'] +
@@ -133,6 +158,7 @@ class Carry:
                               + self.qp[c] * (self.avgf[c] - px[c]['perp'])
                               for c in self.qs)
         mm = sum(self.qp[c] * px[c]['perp'] * m.mmr.get(c, 0.01) for c in self.qs)
+        mm += max(0.0, -self.cash) * m.liability_mmr
         if mm <= 0:
             return None, None
         a1 = sum(self.qs[c] * px[c]['spot'] * m.discount.get(c, 0.9)
@@ -190,9 +216,11 @@ class Trend:
 
 
 def simulate(data, start_ms, end_ms, capital, carry_cfg=None, trend_cfg=None,
-             costs=STANDARD, margin=Margin(), warmup_ms=None):
+             costs=STANDARD, margin=Margin(), warmup_ms=None, borrow_apr=None):
     """Run the desk over [start, end]. data = {coin: {'hourly': {close_ms:
     {'spot','perp',...}}, 'funding': [(settle_ms, rate, source)]}}.
+    borrow_apr: {hour_ms: annual rate} for USDT borrowed (leveraged carry);
+    the last known rate carries forward. None = no borrowing cost model.
     warmup_ms: hours from here to start_ms only feed the trend's daily
     closes (its look-back and volatility); nothing trades or accrues.
     Returns daily rows and the final accounts."""
@@ -213,16 +241,26 @@ def simulate(data, start_ms, end_ms, capital, carry_cfg=None, trend_cfg=None,
                     daily_close[c].append(data[c]['hourly'][t]['perp'])
     hours = [t for t in hours if start_ms <= t <= end_ms]
     settled = {c: [] for c in coins}
-    prev, rows = None, []
+    prev, prev_t, rows = None, None, []
+    apr = None
     started = False
     for t in hours:
         if any(t not in data[c]['hourly'] or not data[c]['hourly'][t].get('perp')
                or not data[c]['hourly'][t].get('spot') for c in coins):
             continue                       # a gap: no trade, marks resume after
         px = {c: data[c]['hourly'][t] for c in coins}
+        if borrow_apr is not None:
+            apr = borrow_apr.get(t, apr)        # the last known rate carries forward
         if prev is not None:
             if carry:
                 carry.mark(prev, px)
+                if borrow_apr is not None:
+                    carry.charge_interest(apr or 0.0, (t - prev_t) / HOUR)
+                ratio, _ = carry.margin_state(px)
+                holding = any(carry.qs[c] > 0 or carry.qp[c] > 0 for c in coins)
+                if holding and ratio is not None and ratio < 1.0:
+                    carry.liquidate(px, t)
+                    carry.out = {c: True for c in coins}
             if trend:
                 trend.mark(prev, px)
         settling = False
@@ -236,6 +274,8 @@ def simulate(data, start_ms, end_ms, capital, carry_cfg=None, trend_cfg=None,
                     carry.settle(c, rate, source, px[c]['perp'])
                 if trend:
                     trend.settle(c, rate, px[c]['perp'])
+        if carry and carry.liquidations:
+            settling = False                   # liquidated: stays out
         if carry and (settling or not started):
             eq = carry.equity(px)
             for c in coins:
@@ -261,6 +301,7 @@ def simulate(data, start_ms, end_ms, capital, carry_cfg=None, trend_cfg=None,
             if carry:
                 ratio, spike = carry.margin_state(px)
                 row.update(carry_equity=carry.equity(px), funding=carry.funding,
+                           interest=carry.interest, liquidations=len(carry.liquidations),
                            funding_real=carry.funding_real, fees=carry.fees,
                            slip=carry.slip, basis=carry.basis,
                            notional=sum(carry.qs[c] * px[c]['spot'] for c in coins),
@@ -272,5 +313,5 @@ def simulate(data, start_ms, end_ms, capital, carry_cfg=None, trend_cfg=None,
                            trend_gross=sum(abs(trend.q[c]) * px[c]['perp'] for c in coins))
             row['equity'] = row.get('carry_equity', 0.0) + row.get('trend_equity', 0.0)
             rows.append(row)
-        prev = px
+        prev, prev_t = px, t
     return {'rows': rows, 'carry': carry, 'trend': trend}

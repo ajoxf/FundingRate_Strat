@@ -57,3 +57,6 @@ instance/
 credentials.json
 secrets.json
 api_keys.json
+
+# The desk's own state on this PC: books, settings, fetched data
+data/
