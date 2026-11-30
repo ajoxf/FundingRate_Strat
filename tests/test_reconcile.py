@@ -125,3 +125,59 @@ def test_an_unexplained_short_is_reported_and_never_touched():
     assert r['unexplained'] and 'did not open' in r['unexplained'][0]
     assert sim.positions['BTC-USDT-SWAP']['pos'] == pytest.approx(-26.98)
     assert not ex.works
+
+
+def long_outside(sim, contracts):
+    """Someone opens a LONG perp on OKX's site, on an account the desk holds nothing on."""
+    sim.positions['BTC-USDT-SWAP'] = {'pos': contracts, 'avgPx': 60_000.0}
+
+
+def flat_desk():
+    sim = SimOKX(usdt=10_000)
+    broker = CarryBroker(OKXClient(transport=sim))
+    broker.account()
+    book, alerts = Book(), []
+    ex = Executor(broker, book, ExecConfig(), clock=Clock(), alert=lambda k, t: alerts.append(k))
+    rec = Reconciler(broker, book, ex, PAIRS, alert=lambda k, t: alerts.append(k))
+    return sim, book, rec, alerts
+
+
+def test_a_long_perp_opened_outside_is_never_booked_as_the_desks():
+    sim, book, rec, alerts = flat_desk()
+    long_outside(sim, 50.96)
+    for _ in range(STRIKES + 2):
+        r = rec.run()
+    assert book.contracts('BTC') == 0                     # was -50.96 before the fix
+    assert any('LONG that the desk did not open' in u for u in r['unexplained'])
+    assert sim.positions['BTC-USDT-SWAP']['pos'] == 50.96  # untouched
+    assert not rec.complete                               # an unexplained position blocks recovery
+
+
+def test_control_a_short_closed_outside_is_still_booked_down():
+    sim, broker, book, ex, rec, alerts, _ = hedged_desk()
+    adl(sim, 5)
+    for _ in range(STRIKES):
+        rec.run()
+    assert book.contracts('BTC') == pytest.approx(14.98)
+
+
+def test_a_short_flipped_to_long_books_down_to_zero_not_below():
+    sim, broker, book, ex, rec, alerts, _ = hedged_desk()
+    adl(sim, 19.98 + 10)                                  # the short gone AND a long beside it
+    for _ in range(STRIKES):
+        r = rec.run()
+    assert book.contracts('BTC') == pytest.approx(0)
+    assert any('LONG' in u for u in r['unexplained'])
+
+
+def test_a_book_left_long_by_the_old_bug_is_corrected_without_an_order():
+    sim, book, rec, alerts = flat_desk()
+    long_outside(sim, 50.96)
+    book.add('BTC', 0.0, -50.96, 'closed outside the desk (auto-deleveraging?)')   # what the bug wrote
+    orders = len(sim.orders) if hasattr(sim, 'orders') else None
+    rec.run()
+    assert book.contracts('BTC') == 0
+    assert 'book corrected' in alerts
+    assert sim.positions['BTC-USDT-SWAP']['pos'] == 50.96
+    if orders is not None:
+        assert len(sim.orders) == orders

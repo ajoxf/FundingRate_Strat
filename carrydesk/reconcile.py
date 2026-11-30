@@ -14,6 +14,8 @@ What it does on a believed difference:
     If the lost-hedge rule is ON (off by default, approved 2026-11-30),
     the executor re-hedges, and sells the unhedged spot if that fails.
   - perp LONGER than the book: reported as unexplained. Never touched.
+  - a LONG perp on the account: never the carry desk's (it only sells
+    perps to open). Reported as unexplained, never booked, never touched.
   - spot coin LESS than the book: the book is brought down (coin we no
     longer hold cannot be sold) and the desk alerts.
   - spot coin MORE than the book: someone else's coin. Ignored.
@@ -51,12 +53,25 @@ class Reconciler:
             if self.executor.busy(coin):
                 continue                    # orders in flight: the book is moving
             ct_val = (self.broker.meta(swap_id) or {}).get('ct_val')
-            okx_short = -positions.get(swap_id, {}).get('pos', 0.0)
+            okx_pos = positions.get(swap_id, {}).get('pos', 0.0)
+            okx_short = max(-okx_pos, 0.0)          # the carry desk only ever holds a SHORT
             book_ct = self.book.contracts(coin)
+            if book_ct < -1e-9:
+                # The carry book can never be long. Only the bug fixed on
+                # 2026-11-30 wrote this (it booked a LONG opened outside the
+                # desk as the desk's own). Ledger only: no order is sent.
+                self.book.add(coin, 0.0, -book_ct, note='correction: the carry book is never long')
+                self.alert('book corrected', f'{coin}: the desk book showed {book_ct:g} contracts '
+                                             '(a long it never opened); reset to 0')
+                book_ct = 0.0
+            if okx_pos > 1e-9:
+                differs = True
+                unexplained.append(f'{swap_id}: {okx_pos:g} contracts LONG that the desk did not open '
+                                   f'(about {okx_pos * (ct_val or 0):g} {coin}); the desk will not touch it')
             diff_ct = okx_short - book_ct
             differs |= abs(diff_ct) > 1e-9
             if diff_ct < -1e-9 and self._strike(('perp-', coin), True):
-                lost = -diff_ct
+                lost = min(-diff_ct, book_ct)       # never books below zero
                 self.book.add(coin, 0.0, -lost, note='closed outside the desk (auto-deleveraging?)')
                 issues.append(f'{coin}: {lost:g} contracts closed outside the desk')
                 self.alert('lost hedge', f'{coin}: OKX holds {okx_short:g} contracts, the desk '
