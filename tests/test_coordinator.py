@@ -1,0 +1,154 @@
+"""The coordinator against the simulated OKX: the desk's rules end to end."""
+
+import pytest
+
+from carrydesk.broker import CarryBroker
+from carrydesk.carrybook import Book
+from carrydesk.carry_sim import SimOKX
+from carrydesk.coordinator import LIVE, OFF, SIGNALS, Coordinator
+from carrydesk.okx_api import OKXClient
+
+
+def make(**kw):
+    sim = SimOKX(usdt=50_000)
+    broker = CarryBroker(OKXClient(transport=sim))
+    alerts = []
+    co = Coordinator(broker, Book(), clock=lambda: sim.now_ms / 1000,
+                     alert=lambda k, t: alerts.append((k, t)), **kw)
+    return sim, broker, co, alerts
+
+
+def live_orders(sim):
+    return [o for o in sim.orders.values() if o['state'] == 'live']
+
+
+def started(**kw):
+    sim, broker, co, alerts = make(**kw)
+    assert co.start()
+    co.tick()
+    return sim, broker, co, alerts
+
+
+def test_every_coin_starts_off_and_the_startup_sweep_takes_only_ours():
+    sim, broker, co, alerts = make()
+    broker.place('BTC-USDT', 'buy', 0.01, 'post_only', price=50_000)   # ours, left from a crash
+    sim('POST', '/api/v5/trade/order', {}, {'instId': 'BTC-USDT', 'side': 'buy', 'ordType': 'limit',
+                                             'px': '49000', 'sz': '0.01', 'tdMode': 'cash',
+                                             'clOrdId': 'manual1'})
+    assert co.start()
+    assert co.modes == {'BTC': OFF, 'ETH': OFF} and co.trend_mode == OFF
+    assert [o['clOrdId'] for o in live_orders(sim)] == ['manual1']
+
+
+def test_a_wrong_account_mode_keeps_the_desk_from_going_live():
+    sim, broker, co, alerts = make()
+    sim.acct_lv = '2'
+    assert not co.start()
+    ok, why = co.set_mode('BTC', LIVE, 'LIVE BTC')
+    assert not ok and 'acctLv=2' in why
+
+
+def test_live_needs_the_typed_confirmation_every_time():
+    sim, broker, co, alerts = started()
+    assert co.set_mode('BTC', LIVE) == (False, 'type LIVE BTC to confirm')
+    assert co.set_mode('BTC', LIVE, 'LIVE ETH')[0] is False
+    assert co.set_mode('BTC', LIVE, 'LIVE BTC')[0] is True
+
+
+def test_signals_decides_and_sends_nothing():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', SIGNALS)
+    co.tick()
+    sig = co.signals[-1]
+    assert sig['action'] == 'enter' and sig['sent'] is False
+    assert live_orders(sim) == [] and sim.positions == {}
+
+
+def test_live_sends_the_same_decision_through_the_executor():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    co.tick()
+    assert co.signals[-1]['sent'] is True
+    o, = live_orders(sim)
+    assert o['instId'] == 'BTC-USDT' and o['ordType'] == 'post_only'
+    # 45% of equity, half of it in the first slice
+    assert o['sz'] * o['px'] == pytest.approx(50_000 * 0.45 / 2, rel=0.01)
+
+
+def test_live_is_refused_while_a_manual_position_is_held():
+    sim, broker, co, alerts = started()
+    ok, _ = co.manual_enter('BTC', 1_000)
+    assert ok
+    ok, why = co.set_mode('BTC', LIVE, 'LIVE BTC')
+    assert not ok and ('manually' in why or 'in flight' in why)
+
+
+def test_a_live_coin_takes_no_manual_entry_but_closes_always_work():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    ok, why = co.manual_enter('BTC', 1_000)
+    assert not ok and 'LIVE' in why
+    assert co.manual_exit('BTC')[0] is True
+
+
+def test_a_freeze_withholds_the_entry():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    sim.deposits_open = False                          # OKX suspends transfers
+    co._last['slow'] = -1e18
+    co.tick()
+    assert co.risk['action'] == 'FREEZE'
+    sig = co.signals[-1]
+    assert sig['sent'] is False and 'suspended' in sig['withheld']
+    assert live_orders(sim) == []
+
+
+def test_live_is_refused_while_frozen_and_allowed_once_clear():
+    sim, broker, co, alerts = started()
+    sim.deposits_open = False
+    co._last['slow'] = -1e18
+    co.tick()
+    assert co.set_mode('BTC', LIVE, 'LIVE BTC')[0] is False
+    sim.deposits_open = True
+    co._last['slow'] = -1e18
+    co.tick()
+    assert co.set_mode('BTC', LIVE, 'LIVE BTC')[0] is True
+
+
+def test_kill_turns_everything_off_and_closes_at_market():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    co.tick()
+    sim.fill_resting(live_orders(sim)[0]['ordId'])
+    co.tick()
+    assert co.book.contracts('BTC') > 0
+    co.kill()
+    co.tick()
+    assert co.modes['BTC'] == OFF
+    assert co.book.spot('BTC') == pytest.approx(0, abs=1e-6)
+    assert co.book.contracts('BTC') == 0
+    assert any(k == 'KILL' for k, _ in alerts)
+
+
+def test_a_drawdown_that_is_not_basis_flattens_by_itself():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    co.tick()
+    sim.fill_resting(live_orders(sim)[0]['ordId'])
+    co.tick()
+    co.book.put('peak_equity', 60_000)                 # equity now ~50K: a 17% drawdown
+    co.book.put('day_start_equity', 50_000)
+    co.tick()
+    assert co.risk['action'] == 'FLATTEN'
+    co.tick()
+    assert co.modes['BTC'] == OFF and co.book.contracts('BTC') == 0
+
+
+def test_shutdown_sweeps_our_working_orders():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    co.tick()
+    assert live_orders(sim)
+    co.stop()
+    assert live_orders(sim) == []
+    assert co.modes['BTC'] == OFF

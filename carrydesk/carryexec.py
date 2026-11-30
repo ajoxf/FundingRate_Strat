@@ -92,6 +92,15 @@ class Executor:
         self.works[coin] = w
         return True
 
+    def start_trend(self, coin, perp, target_contracts):
+        """Trend sleeve (its own sub-account, its own book): move the perp
+        to `target_contracts` (signed, long > 0) at market. A reduction is
+        reduce-only; a flip closes first, then opens."""
+        if self.busy(coin):
+            return False
+        self.works[coin] = Work('trend', coin, '', perp, float(target_contracts))
+        return True
+
     def start_exit(self, coin, spot, perp, coin_qty=None, urgent=False):
         """Sell `coin_qty` (default: all this desk holds) and buy back the
         matching contracts. An urgent exit replaces any work in flight."""
@@ -114,6 +123,8 @@ class Executor:
             try:
                 if w.kind == 'enter':
                     self._step_enter(w)
+                elif w.kind == 'trend':
+                    self._step_trend(w)
                 elif w.kind == 'rehedge':
                     self._hedge(w, self.clock())
                     if w.state == 'working' and w.naked_since is None:
@@ -246,6 +257,32 @@ class Executor:
                    f'sold {naked:.8f} {w.coin} spot at market')
         w.naked_since = None
         w.state = 'failed'
+
+    # -- trend ------------------------------------------------------------------
+
+    def _step_trend(self, w):
+        m = self.broker.meta(w.perp)
+        cur = self.book.contracts(w.coin)
+        d = w.target - cur
+        if m is None or abs(d) < m['lot']:
+            w.state = 'done'
+            return
+        if cur and (d > 0) != (cur > 0):            # reducing or flipping: close first
+            qty = min(abs(d), abs(cur))
+            side = 'sell' if cur > 0 else 'buy'
+            o = self.broker.place(w.perp, side, qty, 'market', reduce_only=True,
+                                  cl_ord_id=self.broker.new_id('t'))
+            st = self.broker.order(w.perp, o['ord_id'])
+            if st and st['filled']:
+                self.book.add(w.coin, 0.0, -st['filled'] if cur > 0 else st['filled'],
+                              note=f"trend reduce {o['ord_id']}")
+            return
+        side = 'buy' if d > 0 else 'sell'
+        o = self.broker.place(w.perp, side, abs(d), 'market', cl_ord_id=self.broker.new_id('t'))
+        st = self.broker.order(w.perp, o['ord_id'])
+        if st and st['filled']:
+            self.book.add(w.coin, 0.0, st['filled'] if d > 0 else -st['filled'],
+                          note=f"trend {side} {o['ord_id']}")
 
     # -- exit -------------------------------------------------------------------
 

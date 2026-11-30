@@ -21,6 +21,10 @@ create table if not exists ledger (
   contracts real not null,     -- perp contracts shorted (+) or bought back (-)
   note text not null
 );
+create table if not exists kv (
+  k text primary key,
+  v text not null
+);
 create table if not exists events (
   id integer primary key autoincrement,
   ts real not null,
@@ -71,6 +75,15 @@ class Book:
     def holdings(self):
         return {c: {'spot': s, 'contracts': k} for c, (s, k) in self._held.items()
                 if s or k}
+
+    def get(self, key, default=None):
+        row = self._db.execute('select v from kv where k = ?', (key,)).fetchone()
+        return row[0] if row else default
+
+    def put(self, key, value):
+        with self._lock:
+            self._db.execute('insert into kv (k, v) values (?, ?) on conflict(k) '
+                             'do update set v = excluded.v', (key, str(value)))
 
     def event(self, kind, text):
         with self._lock:

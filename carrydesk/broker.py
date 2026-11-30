@@ -36,6 +36,7 @@ class CarryBroker:
         self._seq = itertools.count(1)
         self._lock = threading.Lock()
         self.pos_mode = None
+        self._calls = []          # (ts, ok) of recent requests, for the error rate
 
     # -- ids ------------------------------------------------------------------
 
@@ -51,10 +52,24 @@ class CarryBroker:
 
     # -- reads that may be unknown -------------------------------------------
 
+    def _note(self, ok):
+        now = time.time()
+        self._calls.append((now, ok))
+        self._calls = [c for c in self._calls if now - c[0] < 60]
+
+    def error_rate(self):
+        """Share of OKX requests that failed in the last minute, or None."""
+        if len(self._calls) < 10:
+            return None
+        return sum(1 for _, ok in self._calls if not ok) / len(self._calls)
+
     def _read(self, path, params=None, private=True):
         try:
-            return self.client.request('GET', path, params=params, private=private)
+            rows = self.client.request('GET', path, params=params, private=private)
+            self._note(True)
+            return rows
         except OKXError as e:
+            self._note(False)
             log.warning('OKX read %s failed: %s', path, e)
             return None
 
@@ -160,6 +175,24 @@ class CarryBroker:
         nxt, prev = int(r['fundingTime']), int(r.get('prevFundingTime') or 0)
         return {'rate': float(r['fundingRate']), 'next_ms': nxt, 'prev_ms': prev,
                 'interval_h': (nxt - prev) / 3_600_000 if prev else None}
+
+    def funding_history(self, inst, n=100):
+        """Settled funding rates, oldest first, or None."""
+        rows = self._read('/api/v5/public/funding-rate-history',
+                          {'instId': inst, 'limit': str(n)}, private=False)
+        if rows is None:
+            return None
+        return [float(r.get('realizedRate') or r['fundingRate'])
+                for r in sorted(rows, key=lambda r: int(r['fundingTime']))]
+
+    def daily_closes(self, inst, n=100):
+        """Confirmed daily closes (00:00 UTC bars), oldest first, or None."""
+        rows = self._read('/api/v5/market/history-candles',
+                          {'instId': inst, 'bar': '1Dutc', 'limit': str(n)}, private=False)
+        if rows is None:
+            return None
+        return [float(r[4]) for r in sorted(rows, key=lambda r: int(r[0]))
+                if str(r[8] if len(r) > 8 else '1') == '1']
 
     def transfers_open(self, coins=('BTC', 'ETH', 'USDT')):
         """{coin: (can_deposit, can_withdraw)} or None."""

@@ -60,6 +60,8 @@ class SimOKX:
         self.funding_rate = {'BTC-USDT-SWAP': 0.00005, 'ETH-USDT-SWAP': 0.00004}
         self.now_ms = int(time.time() * 1000)
         self.deposits_open = True
+        self.settled = {'BTC-USDT-SWAP': [0.00005] * 30, 'ETH-USDT-SWAP': [0.00004] * 30}
+        self.closes = {}              # instId -> [daily closes], oldest first
         self._ids = itertools.count(1000)
 
     # -- the market ---------------------------------------------------------
@@ -102,6 +104,14 @@ class SimOKX:
             ('GET', '/api/v5/public/instruments'): lambda: self._instruments(params),
             ('GET', '/api/v5/market/books'): lambda: self._books(params),
             ('GET', '/api/v5/public/funding-rate'): lambda: self._funding(params),
+            ('GET', '/api/v5/public/funding-rate-history'): lambda: _ok([
+                {'instId': params['instId'], 'fundingRate': str(r), 'realizedRate': str(r),
+                 'fundingTime': str(self.now_ms - (len(self.settled[params['instId']]) - i) * 28_800_000)}
+                for i, r in enumerate(self.settled.get(params['instId'], []))][::-1]),
+            ('GET', '/api/v5/market/history-candles'): lambda: _ok([
+                [str(self.now_ms - (len(c) - i) * 86_400_000), str(x), str(x), str(x), str(x),
+                 '0', '0', '0', '1'] for i, x in enumerate(c)][::-1])
+                if (c := self.closes.get(params['instId'])) is not None else _ok([]),
             ('GET', '/api/v5/account/config'): lambda: _ok([{
                 'acctLv': self.acct_lv, 'posMode': self.pos_mode, 'autoLoan': False,
                 'uid': '42', 'level': 'Lv1' if self.tier == 'standard' else 'Lv5'}]),

@@ -176,3 +176,21 @@ def test_the_book_survives_a_restart(tmp_path):
     again = Book(path)
     assert again.spot('BTC') == pytest.approx(0.1998)
     assert again.contracts('BTC') == pytest.approx(19.98)
+
+
+def test_trend_moves_the_perp_to_target_and_flips_by_closing_first():
+    sim = SimOKX(usdt=10_000)
+    broker = CarryBroker(OKXClient(transport=sim))
+    broker.account()
+    book = Book()
+    ex = Executor(broker, book, ExecConfig(), clock=Clock())
+    ex.start_trend('BTC', 'BTC-USDT-SWAP', 5)
+    ex.step(); ex.step()
+    assert sim.positions['BTC-USDT-SWAP']['pos'] == pytest.approx(5)
+    assert ex.start_trend('BTC', 'BTC-USDT-SWAP', -3)
+    for _ in range(3):
+        ex.step()
+    assert sim.positions['BTC-USDT-SWAP']['pos'] == pytest.approx(-3)
+    assert book.contracts('BTC') == pytest.approx(-3)
+    reduce_only = [o for o in sim.orders.values() if o['reduceOnly']]
+    assert len(reduce_only) == 1 and reduce_only[0]['sz'] == pytest.approx(5)
