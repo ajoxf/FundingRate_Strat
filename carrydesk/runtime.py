@@ -44,8 +44,15 @@ class Runtime:
                 self.desk.stop()
             self.desk, self.problem = None, None
             url = self.env.get('RECORDER_DATABASE_URL', '')
-            self.store = RecorderStore(url)
-            self.paper = _paper_cache(url, self._paper_start()) if url else None
+            if url:                                       # a direct connection, if one is saved
+                self.store = RecorderStore(url)
+                self.paper = _paper_cache(url, self._paper_start())
+            else:                                         # otherwise the API: nothing to set up
+                from .config import RECORDER_API_KEY, RECORDER_API_URL
+                from .store import RestRecorderStore
+                self.store = RestRecorderStore(self.env.get('RECORDER_API_URL') or RECORDER_API_URL,
+                                               self.env.get('RECORDER_API_KEY') or RECORDER_API_KEY)
+                self.paper = _paper_cache(self.store, self._paper_start())
             try:
                 carry = self.client_factory(self.env, 'OKX')
                 trend = self.client_factory(self.env, 'OKX_TREND')

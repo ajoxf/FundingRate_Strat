@@ -38,3 +38,13 @@ def okx_client(env, prefix='OKX'):
     if not (key and secret and phrase):
         return None
     return OKXClient(key, secret, phrase, demo=demo_mode(env))
+
+
+#: The recorder, read through Supabase's web API with the project's
+#: PUBLISHABLE key. That key is public by Supabase's design (it is what a
+#: web page would ship); it can only call two read-only functions that
+#: return public OKX market data, and cannot read or change any table.
+#: Override with RECORDER_API_URL / RECORDER_API_KEY, or use a direct
+#: RECORDER_DATABASE_URL instead.
+RECORDER_API_URL = 'https://cksyaclpvzvzidryarcc.supabase.co'
+RECORDER_API_KEY = 'sb_publishable_AhOsM-7j9PJPrSV8TLSJdw_PQhf--_y'

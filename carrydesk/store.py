@@ -96,3 +96,49 @@ class RecorderStore:
         except Exception as e:  # noqa: BLE001 - reported, and read as unknown
             log.warning('recorder database unreadable: %s', e)
             return None
+
+
+def _when(v):
+    """ISO-8601 from PostgREST to an aware datetime; None stays None."""
+    from datetime import datetime
+    if not v:
+        return None
+    return datetime.fromisoformat(str(v).replace('Z', '+00:00'))
+
+
+class RestRecorderStore:
+    """The recorder through Supabase's web API (the publishable key), so the
+    desk needs no database password. Same snapshot() as RecorderStore;
+    None when unreadable."""
+
+    def __init__(self, base_url, key, post=None):
+        self.base = base_url.rstrip('/')
+        self.key = key
+        self.url = self.base            # "connected" for the screen
+        self._post = post
+
+    def rpc(self, name, body=None, timeout=20):
+        if self._post is not None:
+            return self._post(name, body or {})
+        import requests
+        r = requests.post(f'{self.base}/rest/v1/rpc/{name}', json=body or {}, timeout=timeout,
+                          headers={'apikey': self.key, 'Content-Type': 'application/json'})
+        r.raise_for_status()
+        return r.json()
+
+    def snapshot(self):
+        try:
+            s = self.rpc('carry_snapshot')
+        except Exception as e:  # noqa: BLE001 - unreadable reads as unknown
+            log.warning('recorder API unreadable: %s', e)
+            return None
+        s['last_ok_minute'] = _when(s.get('last_ok_minute'))
+        for k in ('last_minute', 'last_backfill'):
+            if s.get(k):
+                s[k]['started_at'] = _when(s[k].get('started_at'))
+        for i in s.get('instruments') or []:
+            i['first_ts'], i['last_ts'] = _when(i.get('first_ts')), _when(i.get('last_ts'))
+        for p in s.get('perps') or []:
+            for k in ('prev_funding_time', 'funding_time', 'last_settlement'):
+                p[k] = _when(p.get(k))
+        return s

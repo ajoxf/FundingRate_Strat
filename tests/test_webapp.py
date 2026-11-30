@@ -114,4 +114,15 @@ def test_without_a_recorder_connection_the_banner_says_how_to_connect():
     from carrydesk.store import RecorderStore
     body = create_app(RecorderStore(''), clock=lambda: NOW).test_client().get('/api/recorder').get_json()
     assert body['health']['status'] == 'UNKNOWN'
-    assert 'not connected yet' in body['health']['why'] and 'Exchanges' in body['health']['why']
+    assert 'not connected yet' in body['health']['why']
+
+
+def test_an_unanswering_recorder_api_says_what_to_check():
+    from carrydesk.store import RestRecorderStore
+
+    def boom(name, b):
+        raise OSError('no route')
+    body = create_app(RestRecorderStore('https://x', 'k', post=boom),
+                      clock=lambda: NOW).test_client().get('/api/recorder').get_json()
+    assert body['health']['status'] == 'UNKNOWN'
+    assert 'supabase.co' in body['health']['why']

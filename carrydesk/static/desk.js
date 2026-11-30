@@ -660,7 +660,7 @@
       ['passphrase', 'Passphrase', 'secret']] },
     trend: { title: 'Trend sub-account (optional)', fields: [
       ['api_key', 'API key', 'secret'], ['secret', 'Secret key', 'secret'], ['passphrase', 'Passphrase', 'secret']] },
-    recorder: { title: 'Recorder database', fields: [['url', 'Connection string (carry_reader)', 'secret']] },
+    recorder: { title: 'Recorder database — connects by itself; a connection string here is optional', fields: [['url', 'Connection string (optional: leave blank)', 'secret']] },
     telegram: { title: 'Telegram alerts (optional)', fields: [
       ['token', 'Bot token', 'secret'], ['users', 'Allowed chat ids (comma separated)', 'text']] },
     paper: { title: 'Paper mode', fields: [['start', 'Paper book starts (UTC date)', 'date']] },

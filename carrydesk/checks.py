@@ -84,13 +84,20 @@ def check_okx(client, demo, role='carry'):
 def check_recorder(url):
     from datetime import datetime, timezone
     from . import health
-    from .store import RecorderStore
-    snap = RecorderStore(url).snapshot()
+    from .store import RecorderStore, RestRecorderStore
+    if url:
+        snap = RecorderStore(url).snapshot()
+        how = 'connected directly, read-only'
+    else:
+        from .config import RECORDER_API_KEY, RECORDER_API_URL
+        snap = RestRecorderStore(RECORDER_API_URL, RECORDER_API_KEY).snapshot()
+        how = 'connected through the Supabase API (nothing to set up)'
     if snap is None:
         return [_line('The recorder database answers', False,
-                      'could not connect: check the connection string and the password')]
+                      'could not connect: check the connection string and the password' if url else
+                      'the Supabase API did not answer: check this PC can reach supabase.co')]
     h = health.assess(snap, datetime.now(timezone.utc))
-    return [_line('The recorder database answers', True, 'connected as read-only'),
+    return [_line('The recorder database answers', True, how),
             _line('Recording every minute', h['recorder']['status'] == 'OK',
                   f"{h['recorder']['status']}: last good run {h['recorder']['age_s']} s ago",
                   level='ok' if h['recorder']['status'] == 'OK' else 'warn')]

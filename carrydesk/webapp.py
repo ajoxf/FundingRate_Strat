@@ -96,8 +96,10 @@ def create_app(store=None, clock=None, desk=None, paper=None, runtime=None):
         snap = st.snapshot() if st is not None else None
         report = health.assess(snap, t)
         if st is None or not getattr(st, 'url', ''):
-            report['why'] = ('the recorder is not connected yet: paste its connection string on '
-                             'Exchanges > Recorder database')
+            report['why'] = 'the recorder is not connected yet: restart the desk'
+        elif snap is None:
+            report['why'] = ('the recorder did not answer: check this PC can reach supabase.co '
+                             '(Exchanges > Recorder database > Test)')
         perps = (snap or {}).get('perps') or []
         return jsonify(_plain({
             'now': t,
@@ -266,7 +268,9 @@ def _paper_cache(url, start_ms, ttl=600):
             if _time.time() - state['at'] > ttl:
                 state['at'] = _time.time()
                 try:
-                    raw = data.load(url, paper.TRADED, since_ms=start_ms - 100 * 86_400_000)
+                    since = start_ms - 100 * 86_400_000
+                    raw = (data.load(url, paper.TRADED, since_ms=since) if isinstance(url, str)
+                           else data.load_rest(url, since))
                     state['value'] = paper.run(raw, start_ms, 50_000)
                 except Exception as e:  # noqa: BLE001 - shown on the screen, in words
                     state['value'] = {'days': [], 'summary': None, 'why': f'paper: {e}'}

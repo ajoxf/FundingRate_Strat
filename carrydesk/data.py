@@ -93,3 +93,19 @@ def book_costs(url, coins, notional=22_500):
 
 def utc_ms(y, m, d):
     return int(datetime(y, m, d, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def load_rest(store, since_ms):
+    """The paper book's history through the recorder API: hourly spot,
+    perp, index and mark closes (keyed by CLOSE time) and real
+    settlements, for the traded coins."""
+    h = store.rpc('carry_history', {'since_ms': int(since_ms)}, timeout=60)
+    out = {}
+    for coin, series, open_ms, close in h.get('candles') or []:
+        d = out.setdefault(coin, {'hourly': {}, 'real': []})
+        d['hourly'].setdefault(int(open_ms) + HOUR_MS, {})[series] = float(close)
+    for coin, t, rate in h.get('funding') or []:
+        out.setdefault(coin, {'hourly': {}, 'real': []})['real'].append((int(t), float(rate)))
+    for d in out.values():
+        d['real'].sort()
+    return out
