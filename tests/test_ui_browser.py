@@ -258,3 +258,16 @@ def test_the_badge_is_one_word(live_desk):
     badge = page.inner_text('.carry-algo-ETH .verdict')
     assert badge in ('OFF', 'PREVIEW', 'ENTERING', 'EXITING', 'HOLDING', 'BLOCKED', 'WAITING') and ' ' not in badge
     page.click('.carry-algo-ETH .seg [data-mode=OFF]')
+
+
+def test_exchanges_never_stays_blank_when_the_desk_fails(desk):
+    page, store = desk
+    load(page)
+    page.route('**/api/settings', lambda route: route.fulfill(status=500, body='boom'))
+    page.evaluate('() => window.CarryDesk.openExchanges()')
+    page.wait_for_selector('.carry-exchanges [data-retry]')
+    assert 'HTTP 500' in page.inner_text('.carry-exchanges')
+    page.unroute('**/api/settings')
+    page.click('.carry-exchanges [data-retry]')                 # control: retry fills it
+    page.wait_for_selector('.carry-exchanges [data-section=carry]')
+    page.click('.carry-exchanges .winbtn.close')

@@ -95,6 +95,9 @@ def create_app(store=None, clock=None, desk=None, paper=None, runtime=None):
         st = _store()
         snap = st.snapshot() if st is not None else None
         report = health.assess(snap, t)
+        if st is None or not getattr(st, 'url', ''):
+            report['why'] = ('the recorder is not connected yet: paste its connection string on '
+                             'Exchanges > Recorder database')
         perps = (snap or {}).get('perps') or []
         return jsonify(_plain({
             'now': t,

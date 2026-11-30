@@ -108,3 +108,10 @@ def test_the_funding_strip_follows_the_traded_coins_not_a_4_hourly_recorded_one(
             'backfill': None}
     body = create_app(FakeStore(snap), clock=lambda: NOW).test_client().get('/api/recorder').get_json()
     assert body['next_settlement'] == '2026-11-30T16:00:00Z'      # BTC's, not LIT's 12:00
+
+
+def test_without_a_recorder_connection_the_banner_says_how_to_connect():
+    from carrydesk.store import RecorderStore
+    body = create_app(RecorderStore(''), clock=lambda: NOW).test_client().get('/api/recorder').get_json()
+    assert body['health']['status'] == 'UNKNOWN'
+    assert 'not connected yet' in body['health']['why'] and 'Exchanges' in body['health']['why']

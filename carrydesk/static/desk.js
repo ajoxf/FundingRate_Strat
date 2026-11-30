@@ -716,6 +716,27 @@
     g.innerHTML = html;
   }
 
+  // Fill a window from the desk, and never leave it silently empty: show
+  // "Loading..." at once, and on any failure say what failed, with Retry.
+  function loadInto(id, url, render, retry) {
+    var g = grid(id);
+    if (!g.innerHTML.trim()) g.innerHTML = '<div class="note">Loading\u2026</div>';
+    fetch(url, { cache: 'no-store' })
+      .then(function (r) {
+        if (!r.ok) throw new Error('the desk answered HTTP ' + r.status + ' for ' + url);
+        return r.json();
+      })
+      .then(function (d) {
+        try { render(d); } catch (e) { throw new Error('could not draw this window: ' + e.message); }
+      })
+      .catch(function (e) {
+        g.innerHTML = '<div class="sec ready-no"><b>Could not load.</b> ' + esc(e.message) +
+          '. If the black desk window was closed or shows errors, start it again with START-TRADING.bat.' +
+          '</div><div class="btnrow"><span class="b blue" data-retry="' + id + '">Retry</span></div>';
+        g.querySelector('[data-retry]').onclick = retry;
+      });
+  }
+
   function renderSettings(data) {
     var g = grid('settings');
     var groups = {};
@@ -744,9 +765,7 @@
     toggle('settings', true);
     var node = document.querySelector('[data-panel="settings"]');
     if (!node.classList.contains('maximized')) maximise(node);
-    fetch('/api/desk-settings', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
-      desk.settings = d; renderSettings(d);
-    });
+    loadInto('settings', '/api/desk-settings', function (d) { desk.settings = d; renderSettings(d); }, openSettings);
   }
 
   document.addEventListener('click', function (e) {
@@ -771,7 +790,7 @@
     toggle('exchanges', true);
     var node = document.querySelector('[data-panel="exchanges"]');
     if (!node.classList.contains('maximized')) maximise(node);   // full screen: easy to read
-    fetch('/api/settings', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(renderExchanges);
+    loadInto('exchanges', '/api/settings', renderExchanges, openExchanges);
   }
 
   function formValues(sec) {
