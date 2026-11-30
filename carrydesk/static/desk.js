@@ -491,10 +491,10 @@
       (data.live ? ' · <b>a coin is LIVE: turn it OFF to change settings</b>' : '') + '</div>';
     Object.keys(SECTIONS).forEach(function (key) {
       var sec = SECTIONS[key], v = vals[key] || {};
-      html += '<div class="sec" data-section="' + key + '"><h4>' + esc(sec.title) + '</h4><table class="xch"><tr>';
+      html += '<div class="sec" data-section="' + key + '"><h4>' + esc(sec.title) + '</h4><div class="xrow">';
       sec.fields.forEach(function (f) {
         var name = f[0], label = f[1], kind = f[2], cur = v[name];
-        html += '<td><label class="hint">' + esc(label) + '</label><br>';
+        html += '<div class="xf' + (name === 'url' ? ' wide' : '') + '"><label class="hint">' + esc(label) + '</label>';
         if (kind === 'mode') {
           html += '<select data-f="demo"><option value="true"' + (cur !== 'false' ? ' selected' : '') +
             '>Demo trading</option><option value="false"' + (cur === 'false' ? ' selected' : '') +
@@ -506,10 +506,13 @@
           html += '<input type="' + (kind === 'date' ? 'date' : 'text') + '" data-f="' + name + '" value="' +
             esc(cur || '') + '">';
         }
-        html += '</td>';
+        html += '</div>';
       });
-      html += '<td class="xbtns"><span class="b green" data-x="save">Save</span>' +
-        (key === 'paper' ? '' : ' <span class="b blue" data-x="test">Test</span>') + '</td></tr></table>' +
+      // Save and Test sit in one fixed column at the right edge, so they
+      // line up from section to section however many fields a row has.
+      html += '<div class="xbtns"><span class="b green" data-x="save">Save</span>' +
+        (key === 'paper' ? '<span class="b spacer"></span>' : '<span class="b blue" data-x="test">Test</span>') +
+        '</div></div>' +
         '<div class="xresult"></div></div>';
     });
     html += '<div class="note"><b>To connect OKX:</b> on the OKX website or app, open the <b>carry sub-account</b>, then ' +

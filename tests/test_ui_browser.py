@@ -206,3 +206,17 @@ def test_keys_are_entered_on_the_exchanges_window_not_in_a_file(browser, tmp_pat
         httpd.shutdown()
         for n in names:
             os.environ.pop(n, None)
+
+
+def test_the_save_and_test_buttons_line_up_in_every_section(desk):
+    page, store = desk
+    load(page)
+    page.evaluate('() => window.CarryDesk.openExchanges()')
+    page.wait_for_selector('.carry-exchanges [data-section=paper] [data-x=save]')
+    xs = page.eval_on_selector_all('.carry-exchanges [data-x=save]',
+                                   'b => b.map(e => Math.round(e.getBoundingClientRect().right))')
+    ts = page.eval_on_selector_all('.carry-exchanges [data-x=test]',
+                                   'b => b.map(e => Math.round(e.getBoundingClientRect().left))')
+    assert len(xs) == 5 and len(set(xs)) == 1, xs
+    assert len(ts) == 4 and len(set(ts)) == 1, ts
+    page.click('.carry-exchanges .winbtn.close')
