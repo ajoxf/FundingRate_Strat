@@ -50,7 +50,7 @@ def app(env_file, tmp_path):
 def test_save_writes_env_and_leaves_other_lines_alone(env_file):
     settings.save('carry', {'api_key': 'abcd1234', 'secret': 's3cret', 'passphrase': 'p w#d',
                             'demo': 'true'})
-    text = env_file.read_text()
+    text = env_file.read_text(encoding='utf-8')
     assert '# keep me' in text and 'CARRY_PORT=8050' in text
     assert 'OKX_API_KEY=abcd1234' in text and 'OKX_PASSPHRASE="p w#d"' in text
     from dotenv import dotenv_values
@@ -69,7 +69,7 @@ def test_the_screen_never_gets_a_secret_back(env_file):
 def test_a_blank_secret_keeps_the_saved_one(env_file):
     settings.save('carry', {'api_key': 'abcd1234', 'secret': 's3cret', 'passphrase': 'pw', 'demo': 'true'})
     settings.save('carry', {'api_key': '', 'secret': '', 'passphrase': '', 'demo': 'false'})
-    text = env_file.read_text()
+    text = env_file.read_text(encoding='utf-8')
     assert 'OKX_SECRET_KEY=s3cret' in text and 'OKX_DEMO_MODE=false' in text
 
 

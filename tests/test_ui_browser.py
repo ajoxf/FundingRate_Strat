@@ -196,7 +196,7 @@ def test_keys_are_entered_on_the_exchanges_window_not_in_a_file(browser, tmp_pat
         page.click(sec + '[data-x=save]')
         page.wait_for_function("() => document.querySelector('.carry-exchanges').innerText.includes('READY') "
                                "&& !document.querySelector('.carry-exchanges').innerText.includes('NOT READY')")
-        assert 'OKX_API_KEY=key-abcd' in env_path.read_text()
+        assert 'OKX_API_KEY=key-abcd' in env_path.read_text(encoding='utf-8')
         # The secret is never shown back, only that it is saved.
         assert 'secret-xyz' not in page.content()
         assert 'ends abcd' in page.get_attribute(sec + 'input[data-f=api_key]', 'placeholder')

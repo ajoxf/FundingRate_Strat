@@ -39,10 +39,10 @@ MONEY_PATHS = re.compile(r'/api/v5/(asset/transfer|asset/withdrawal|account/set-
 
 def test_only_the_broker_names_an_order_endpoint_and_nothing_moves_money():
     hits = [f'{p.relative_to(ROOT)}: {m.group(0)}'
-            for p in _sources() for m in ORDER_PATHS.finditer(p.read_text())
+            for p in _sources() for m in ORDER_PATHS.finditer(p.read_text(encoding='utf-8'))
             if str(p.relative_to(ROOT)) not in ORDER_ENDPOINT_FILES]
     assert hits == []
-    money = [str(p.relative_to(ROOT)) for p in _sources() if MONEY_PATHS.search(p.read_text())]
+    money = [str(p.relative_to(ROOT)) for p in _sources() if MONEY_PATHS.search(p.read_text(encoding='utf-8'))]
     assert money == [], 'no transfer, withdrawal or account-setting call, ever'
 
 
@@ -55,7 +55,7 @@ MAY_CALL = {'carrydesk/carryexec.py': ORDER_VERBS,
 
 
 def _verb_calls(path):
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding='utf-8'))
     return {n.func.attr for n in ast.walk(tree)
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
             and n.func.attr in ORDER_VERBS}
@@ -73,7 +73,7 @@ def test_only_the_executor_places_amends_or_cancels_an_order():
 
 def test_the_deciding_modules_cannot_even_import_the_broker():
     for name in ('judge.py', 'backtest.py', 'perf.py', 'fundingmodel.py'):
-        tree = ast.parse((PKG / name).read_text())
+        tree = ast.parse((PKG / name).read_text(encoding='utf-8'))
         imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
                     for a in n.names} | {n.module for n in ast.walk(tree)
                                          if isinstance(n, ast.ImportFrom) and n.module}
@@ -93,7 +93,7 @@ def test_the_control_the_order_pattern_would_catch_one():
 
 
 def test_the_web_app_writes_only_the_desks_own_commands():
-    tree = ast.parse((PKG / 'webapp.py').read_text())
+    tree = ast.parse((PKG / 'webapp.py').read_text(encoding='utf-8'))
     posts = sorted(d.args[0].value for node in ast.walk(tree)
                    if isinstance(node, ast.FunctionDef)
                    for d in node.decorator_list
@@ -101,7 +101,7 @@ def test_the_web_app_writes_only_the_desks_own_commands():
                    and d.func.attr == 'post')
     assert posts == ['/api/enter', '/api/exit', '/api/kill', '/api/mode',
                      '/api/settings/<section>', '/api/settings/<section>/test', '/api/trend']
-    assert 'okx_api' not in (PKG / 'webapp.py').read_text()
+    assert 'okx_api' not in (PKG / 'webapp.py').read_text(encoding='utf-8')
 
 
 def _tracked():
@@ -112,12 +112,12 @@ def _tracked():
 
 def test_no_env_file_is_ever_tracked():
     assert '.env' not in _tracked()
-    ignored = (ROOT / '.gitignore').read_text().splitlines()
+    ignored = (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
     assert '.env' in ignored
 
 
 def test_env_example_holds_placeholders_only():
-    for line in (ROOT / '.env.example').read_text().splitlines():
+    for line in (ROOT / '.env.example').read_text(encoding='utf-8').splitlines():
         if line.strip() and not line.startswith('#') and '=' in line:
             key, value = line.split('=', 1)
             assert key in ('CARRY_PORT', 'OKX_DEMO_MODE', 'PAPER_START') or value == '', \
@@ -135,7 +135,7 @@ def test_no_credential_is_written_into_code_or_config():
              if p.is_file() and '.git' not in p.parts and p.suffix in
              {'.py', '.js', '.ts', '.sql', '.md', '.json', '.html', '.example', '.txt'}
              and 'tests' not in p.parts]
-    hits = [str(p.relative_to(ROOT)) for p in files if SECRET_SHAPES.search(p.read_text())]
+    hits = [str(p.relative_to(ROOT)) for p in files if SECRET_SHAPES.search(p.read_text(encoding='utf-8'))]
     assert hits == []
 
 
@@ -155,13 +155,13 @@ def test_telegram_sends_only_to_allowed_ids_and_never_logs_its_token(monkeypatch
     sink('entry', 'BTC: buying')
     sink('startup sweep', 'quiet')                                        # not loud: stays on the desk
     assert sent == [('42', 'Nexus Carry · entry\nBTC: buying')]
-    src = (PKG / 'telegram.py').read_text()
+    src = (PKG / 'telegram.py').read_text(encoding='utf-8')
     assert 'log.warning(\'telegram send failed: %s\', type(e).__name__)' in src
     assert 'secret123' not in caplog.text
 
 
 def test_the_launcher_runs_the_safety_tests_before_starting_and_stops_on_failure():
-    bat = (ROOT / 'START-TRADING.bat').read_text()
+    bat = (ROOT / 'START-TRADING.bat').read_text(encoding='utf-8')
     tests_at = bat.index('-m pytest tests')
     start_at = bat.index('start.py', tests_at)
     assert 'exit /b 1' in bat[tests_at:start_at], 'a failing suite must stop the start'

@@ -366,8 +366,8 @@ def main():
     results['sensitivity'] = sens
     results['break_even_days'] = break_even(raw, first_real)
     (ROOT / 'docs').mkdir(exist_ok=True)
-    (ROOT / 'docs' / 'phase2_results.json').write_text(json.dumps(results, indent=1, default=str))
-    (ROOT / 'docs' / 'PHASE2_REPORT.md').write_text(render(results))
+    (ROOT / 'docs' / 'phase2_results.json').write_text(json.dumps(results, indent=1, default=str), encoding='utf-8')
+    (ROOT / 'docs' / 'PHASE2_REPORT.md').write_text(render(results), encoding='utf-8')
     print(json.dumps({k: results[k] for k in ('first_real', 'end', 'chosen_premium')}, indent=1))
     return results
 
