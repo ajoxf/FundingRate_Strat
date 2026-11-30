@@ -117,7 +117,7 @@ def test_the_test_button_names_a_withdraw_key_and_the_wrong_mode(app):
     sim.acct_lv = '2'
     got = lines(c.post('/api/settings/carry/test', json={'api_key': 'k', 'secret': 's',
                                                          'passphrase': 'p', 'demo': 'true'}))
-    assert got['The key may NOT withdraw']['level'] == 'fail'
+    assert got['The key may NOT withdraw, transfer or borrow']['level'] == 'fail'
     assert got['Account mode lets spot back the short']['level'] == 'fail'
 
 
@@ -141,3 +141,18 @@ def test_an_ambiguous_mode_is_refused_in_words(app):
     sim, rt, c = app
     r = c.post('/api/settings/carry', json={'demo': 'maybe'})
     assert r.status_code == 400 and 'Demo trading or LIVE' in r.get_json()['message']
+
+
+def test_a_key_with_transfer_or_loan_fails_and_earn_is_flagged(app):
+    sim, rt, c = app
+    sim.perm = 'read_only,trade,transfer,loan,earn'
+    got = lines(c.post('/api/settings/carry/test', json={'api_key': 'k', 'secret': 's',
+                                                         'passphrase': 'p', 'demo': 'true'}))
+    bad = got['The key may NOT withdraw, transfer or borrow']
+    assert bad['level'] == 'fail' and 'transfer' in bad['detail'] and 'loan' in bad['detail']
+    assert got['Permissions the desk does not use']['level'] == 'warn'
+    sim.perm = 'read_only,trade'                                   # control
+    got = lines(c.post('/api/settings/carry/test', json={'api_key': 'k', 'secret': 's',
+                                                         'passphrase': 'p', 'demo': 'true'}))
+    assert got['The key may NOT withdraw, transfer or borrow']['level'] == 'ok'
+    assert 'Permissions the desk does not use' not in got

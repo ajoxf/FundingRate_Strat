@@ -35,10 +35,18 @@ def check_okx(client, demo, role='carry'):
     out.append(_line('The key is accepted', True,
                      f"{'demo trading' if demo else 'LIVE'} · account {cfg.get('uid', '')}"))
     perm = str(cfg.get('perm', ''))
-    out.append(_line('The key may trade', 'trade' in perm, perm or 'permissions not reported'))
-    out.append(_line('The key may NOT withdraw', 'withdraw' not in perm,
-                     'Withdraw is ON: make a new key with Read + Trade only'
-                     if 'withdraw' in perm else 'no withdraw permission'))
+    granted = {p.strip().lower() for p in perm.split(',') if p.strip()}
+    out.append(_line('The key may trade', 'trade' in granted, perm or 'permissions not reported'))
+    # Read + Trade is all the desk needs. Anything that can move, borrow or
+    # withdraw money is a risk if the key ever leaks: make a new key without it.
+    risky = sorted(g for g in granted if any(w in g for w in ('withdraw', 'transfer', 'loan', 'borrow')))
+    other = sorted(granted - {'read_only', 'read', 'trade'} - set(risky))
+    out.append(_line('The key may NOT withdraw, transfer or borrow', not risky,
+                     f"{', '.join(risky)} is ON: delete this key and make one with Read + Trade only"
+                     if risky else 'only read and trade'))
+    if other:
+        out.append(_line('Permissions the desk does not use', False,
+                         f"{', '.join(other)}: not needed; Read + Trade is enough", level='warn'))
     lv = str(cfg.get('acctLv'))
     if role == 'carry':
         out.append(_line('Account mode lets spot back the short', lv in ('3', '4'),
