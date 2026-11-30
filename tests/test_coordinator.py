@@ -188,3 +188,34 @@ def test_the_funding_tracker_shows_what_okx_actually_paid_and_charged():
     assert f['net'] == pytest.approx(paid - f['fees'])
     assert 0 < f['fees_back_frac'] < 1
     assert co.status()['funding']['BTC']['received'] == pytest.approx(paid)
+
+
+def test_holdings_are_shown_in_dollars_with_the_net_exposure_near_zero():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    co.tick()
+    for _ in range(3):
+        for o in live_orders(sim):
+            sim.fill_resting(o['ordId'])
+        co.tick()
+    v = co.holding_view('BTC')
+    smid = sum(co.market['BTC']['spot'][k] for k in ('bid', 'ask')) / 2
+    assert v['spot_usd'] == pytest.approx(co.book.spot('BTC') * smid)
+    assert v['short_coin'] == pytest.approx(co.book.contracts('BTC') * 0.01)
+    assert abs(v['net_coin']) < 0.0001 + 1e-12           # within one perp lot: hedged
+    assert abs(v['net_pct']) < 0.01
+    assert co.holding_view('ETH')['spot_usd'] == 0        # nothing held: zero, not unknown
+
+
+def test_fees_include_every_slice_as_soon_as_the_entry_finishes():
+    sim, broker, co, alerts = started()
+    co.set_mode('BTC', LIVE, 'LIVE BTC')
+    co.tick()
+    for _ in range(4):
+        for o in live_orders(sim):
+            sim.fill_resting(o['ordId'])
+        co.tick()
+    co.tick()
+    okx_fees = sum(-float(f['fee']) * (sim.mid['BTC-USDT'] if f['feeCcy'] == 'BTC' else 1)
+                   for f in sim.fills)
+    assert co.funding_view('BTC')['fees'] == pytest.approx(okx_fees, rel=0.01)

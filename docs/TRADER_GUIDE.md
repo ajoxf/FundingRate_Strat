@@ -46,8 +46,19 @@ Leave the black window open while you want the desk running.
 
 - **Carry Algo · BTC** and **Carry Algo · ETH**, one window per coin:
   - **OFF / SIGNALS / LIVE**: see the next section.
-  - **Last decision**: what the Algo decided at the last settlement (enter, hold, exit or resize) and why, and whether it was **sent**, **not sent** (SIGNALS) or **withheld** (with the reason, e.g. "frozen: prices stale").
-  - **Held by this desk**: the spot bought and the perp contracts shorted. The desk only ever sells spot that it bought itself.
+  - **What the Algo is doing**, in plain words. For example:
+    - "Would buy $900 of BTC and short $900 of the perp. Not sent: SIGNALS only shows what it would do."
+    - "Buying $900 of BTC…" while it works.
+    - "Holding $899 of BTC, hedged by a $896 short. Collecting funding."
+    - "Wanted to…, but held back:" with the reason.
+
+    It also says **why**, and **when it looks again**: at the next funding settlement.
+  - **Held by this desk**, in coin **and dollars**:
+    - the spot;
+    - the perp short (contracts, coin and $);
+    - **Net exposure**, spot minus short: what you would gain or lose if the price moved. Near zero is "hedged".
+
+    The desk only ever sells spot that it bought itself.
   - **Order in flight**: an entry or exit still working.
   - Buttons: **Enter (manual)…**, **Close both legs** (patient: spot rests at the ask) and **Close at market** (now: both legs at market).
 - **Risk · account**:

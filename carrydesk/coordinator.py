@@ -64,6 +64,7 @@ class Coordinator:
         self._transfers = None
         self._judged_on = {}
         self._records = {'at': -1e18, 'bills': None, 'fills': None}
+        self._was_busy = set()
 
     # -- alerts ---------------------------------------------------------------
 
@@ -213,6 +214,10 @@ class Coordinator:
                 self._last['reconcile'] = now
                 self.reconciler.run()
             self._check_risk(now)
+            busy = {c for c in self.pairs if self.executor.busy(c)}
+            if self._was_busy - busy:
+                self._records['at'] = -1e18      # an entry or exit just finished: read its fills now
+            self._was_busy = busy
             if any(self.book.contracts(c) > 0 for c in self.pairs):
                 self._read_records(now)
             for coin in self.pairs:
@@ -310,7 +315,7 @@ class Coordinator:
                 sent = self._act(coin, d, held, eq['total_eq'], s)
         self.signals.append({'ts': now, 'coin': coin, 'mode': mode, 'action': d.action,
                              'target': d.target, 'reason': d.reason, 'sent': sent,
-                             'withheld': why_not})
+                             'withheld': why_not, 'equity': eq['total_eq'], 'held_frac': held})
         self.signals = self.signals[-500:]
 
     def _act(self, coin, d, held, equity, s):
@@ -424,6 +429,26 @@ class Coordinator:
                                   and interval and fees > received else 0.0 if fees is not None else None),
         }
 
+    def holding_view(self, coin):
+        """What the desk holds in coin AND dollars, and the net exposure
+        (spot minus short): near zero means hedged. Prices are the mids
+        of OKX's books; None where a price is missing."""
+        spot_id, perp_id = self.pairs[coin]
+        m = self.market.get(coin, {})
+        s, p = m.get('spot'), m.get('perp')
+        meta = self.broker.meta(perp_id)
+        qs, ct = self.book.spot(coin), self.book.contracts(coin)
+        short_coin = ct * meta['ct_val'] if meta else None
+        smid = (s['bid'] + s['ask']) / 2 if s else None
+        pmid = (p['bid'] + p['ask']) / 2 if p else None
+        spot_usd = qs * smid if smid is not None else None
+        short_usd = short_coin * pmid if short_coin is not None and pmid is not None else None
+        net_coin = qs - short_coin if short_coin is not None else None
+        net_usd = net_coin * smid if net_coin is not None and smid is not None else None
+        return {'spot': qs, 'spot_usd': spot_usd, 'contracts': ct, 'short_coin': short_coin,
+                'short_usd': short_usd, 'net_coin': net_coin, 'net_usd': net_usd,
+                'net_pct': (net_usd / spot_usd) if net_usd is not None and spot_usd else None}
+
     def _order_view(self, coin, w):
         """The work in flight on one coin, as the trader should see it."""
         o = w.order or {}
@@ -446,4 +471,7 @@ class Coordinator:
                            if w.state == 'working'},
                 'signals': self.signals[-50:], 'alerts': self._alerts[-50:],
                 'funding': {c: self.funding_view(c) for c in self.pairs},
+                'values': {c: self.holding_view(c) for c in self.pairs},
+                'next_funding_ms': {c: (self.market.get(c, {}).get('funding') or {}).get('next_ms')
+                                    for c in self.pairs},
             }

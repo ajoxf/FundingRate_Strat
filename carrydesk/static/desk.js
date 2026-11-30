@@ -321,6 +321,81 @@
     }).join('') + '</span>';
   }
 
+  // Plain English for the Algo's decision: what it is doing, whether it was
+  // sent, why, and when it looks again.
+  var REASONS = {
+    'carry on': 'Carry is always on: hold the coin, short the same amount of perp, and collect the funding paid every 8 hours.',
+    'collecting funding': 'The position is in place: nothing to do but collect the funding.',
+    'not traded': 'This coin is not traded by the desk.',
+    'funding not back above zero': 'The exit rule took it out; it waits until funding turns positive again.'
+  };
+  function plainReason(r) {
+    if (REASONS[r]) return REASONS[r];
+    var m = /last (\d+) settlements negative/.exec(r || '');
+    if (m) return 'The last ' + m[1] + ' funding payments were negative (the exit rule you switched on).';
+    m = /notional ([+-]?\d+)% from target/.exec(r || '');
+    if (m) return 'The position has drifted ' + m[1] + '% from its target size (the rebalance band you switched on).';
+    return esc(r || '');
+  }
+
+  function describe(st, coin, sig, mode) {
+    var v = (st.values || {})[coin] || {};
+    var f = (st.funding || {})[coin];
+    var working = (st.orders || {})[coin];
+    var held = (v.spot_usd || 0) > 1;
+    var nms = f ? f.next_ms : (st.next_funding_ms || {})[coin];
+    var nextAt = nms ? new Date(nms).toISOString().substr(11, 5) + ' UTC' : null;
+    var out = { cls: 'wait', badge: '—', what: '', status: '', statusCls: '', why: '', next: '' };
+    if (mode === 'OFF') {
+      out.what = held ? '<b>Off.</b> The position is held as it is (' + usd(v.spot_usd) + ' of ' + coin +
+        ', hedged); nothing new is decided or sent.' : '<b>Off.</b> Switch to SIGNALS to see what it would do, or LIVE to trade.';
+      out.badge = 'OFF';
+      return out;
+    }
+    if (!sig) { out.what = 'Reading OKX…'; return out; }
+    var amount = dash(sig.equity) ? '' : usd(Math.abs(sig.target - (sig.held_frac || 0)) * sig.equity);
+    var at = new Date(sig.ts * 1000).toISOString().substr(11, 5) + ' UTC';
+    out.why = plainReason(sig.reason);
+    out.next = nextAt ? 'at the next funding settlement, ' + nextAt : 'at the next funding settlement';
+    var verb = { enter: 'buy ' + amount + ' of ' + coin + ' and short ' + amount + ' of the perp',
+                 resize: (sig.target > (sig.held_frac || 0) ? 'add ' : 'reduce by ') + amount + ' on both legs',
+                 exit: 'close both legs (sell the ' + coin + ', buy back the short)' }[sig.action];
+    if (sig.withheld) {
+      out.cls = 'freeze'; out.badge = 'HELD BACK';
+      out.what = '<b>Wanted to ' + verb + ', but held back.</b>';
+      out.status = esc(sig.withheld); out.statusCls = 'no';
+      return out;
+    }
+    if (working) {
+      out.cls = 'enter'; out.badge = working.kind === 'enter' ? 'BUYING' : 'CLOSING';
+      out.what = '<b>' + (working.kind === 'enter' ? 'Buying ' + amount + ' of ' + coin + ' and shorting the perp'
+                                                    : 'Closing both legs') + '.</b>';
+      out.status = 'Sent to OKX at ' + at + ' · working: see "Order in flight" below'; out.statusCls = 'ok';
+      return out;
+    }
+    if (mode === 'SIGNALS' && verb) {
+      out.cls = 'enter'; out.badge = 'WOULD ' + sig.action.toUpperCase();
+      out.what = '<b>Would ' + verb + '.</b>';
+      out.status = 'Not sent: SIGNALS only shows what it would do. Switch to LIVE to trade.'; out.statusCls = 'off';
+      return out;
+    }
+    if (held) {
+      out.cls = 'hold'; out.badge = 'HOLDING';
+      out.what = '<b>Holding ' + usd(v.spot_usd) + ' of ' + coin + ', hedged by a ' + usd(v.short_usd) +
+        ' short.</b> Collecting funding.';
+      if (sig.sent) { out.status = 'Entered: sent to OKX at ' + at + ' and filled.'; out.statusCls = 'ok'; }
+      out.why = REASONS['collecting funding'];
+      return out;
+    }
+    if (sig.action === 'wait') {
+      out.badge = 'WAITING'; out.what = '<b>Staying out.</b>';
+      return out;
+    }
+    out.cls = 'hold'; out.badge = sig.action.toUpperCase();
+    out.what = '<b>' + (verb ? verb.charAt(0).toUpperCase() + verb.slice(1) : 'Nothing to do') + '.</b>';
+    return out;
+  }
+
   function lastSignal(st, coin) {
     var list = (st.signals || []).filter(function (s) { return s.coin === coin && String(s.mode).indexOf('TREND') < 0; });
     return list.length ? list[list.length - 1] : null;
@@ -338,24 +413,30 @@
     var mode = st.modes[coin] || 'OFF';
     var sig = lastSignal(st, coin);
     var h = (st.holdings || {})[coin] || { spot: 0, contracts: 0 };
-    var verdict = sig ? (sig.withheld ? 'freeze' : VERDICT[sig.action] || 'wait') : 'wait';
-    var vtext = sig ? (sig.withheld ? 'WITHHELD' : sig.action.toUpperCase()) : '—';
+    var d = describe(st, coin, sig, mode);
     var html = '<div class="algo-head">' + seg(mode, coin) +
       '<span class="hint">' + ({ OFF: 'Off — nothing decided, nothing sent',
-                                SIGNALS: 'Signals — decides, sends nothing (paper)',
-                                LIVE: 'LIVE — the Algo sends; manual entries refused' })[mode] + '</span>' +
-      '<span class="verdict ' + verdict + '">' + esc(vtext) + '</span></div>';
-    html += '<div class="sec"><h4>Last decision — the same judge() the backtest uses</h4><table class="chk"><tbody>' +
-      (sig ? '<tr><td class="l">Action</td><td>' + esc(sig.action) + ' → target ' + pct(sig.target, 1) + ' of equity</td>' +
-             '<td class="' + (sig.sent ? 'ok' : sig.withheld ? 'no' : 'off') + '">' +
-             (sig.sent ? 'sent' : sig.withheld ? esc(sig.withheld) : 'not sent (' + esc(sig.mode) + ')') + '</td></tr>' +
-             '<tr><td class="l">Why</td><td colspan="2">' + esc(sig.reason) + '</td></tr>'
-           : '<tr><td class="l" colspan="3">No decision yet: switch to SIGNALS or LIVE.</td></tr>') +
-      '</tbody></table></div>';
+                                SIGNALS: 'Signals — shows what it would do, sends nothing',
+                                LIVE: 'LIVE — the Algo trades; manual entries refused' })[mode] + '</span>' +
+      '<span class="verdict ' + d.cls + '">' + esc(d.badge) + '</span></div>';
+    html += '<div class="sec decide"><h4>What the Algo is doing</h4>' +
+      '<div class="decide-what">' + d.what + '</div>' +
+      (d.status ? '<div class="decide-status ' + d.statusCls + '">' + d.status + '</div>' : '') +
+      (d.why ? '<table class="decide-tab"><tbody><tr><td class="l">Why</td><td>' + d.why + '</td></tr>' +
+        (d.next ? '<tr><td class="l">Looks again</td><td>' + d.next + '</td></tr>' : '') +
+        '</tbody></table>' : '') + '</div>';
     html += fundingSection(st, coin);
+    var v = (st.values || {})[coin] || {};
+    var hedged = !dash(v.net_pct) && Math.abs(v.net_pct) <= 0.01;
     html += '<div class="sec"><h4>Held by this desk</h4><table><tbody>' +
-      '<tr><td class="l">Spot</td><td class="mini">' + num(h.spot, 6) + ' ' + coin + '</td></tr>' +
-      '<tr><td class="l">Perp short</td><td class="mini">' + num(h.contracts, 2) + ' contracts</td></tr>' +
+      '<tr><td class="l">Spot</td><td class="mini">' + num(h.spot, 6) + ' ' + coin + '</td><td class="mini"><b>' +
+        usd(v.spot_usd) + '</b></td></tr>' +
+      '<tr><td class="l">Perp short</td><td class="mini">' + num(h.contracts, 2) + ' contracts = ' +
+        num(v.short_coin, 4) + ' ' + coin + '</td><td class="mini"><b>' + usd(v.short_usd) + '</b></td></tr>' +
+      ((h.spot || h.contracts) ? '<tr title="Spot minus short: what you gain or lose if the price moves. Near zero = hedged.">' +
+        '<td class="l">Net exposure</td><td class="mini">' + (v.net_coin >= 0 ? '+' : '') + num(v.net_coin, 6) + ' ' + coin +
+        '</td><td class="mini ' + (hedged ? 'pos' : 'neg') + '"><b>' + money(v.net_usd) + '</b> (' + pct(v.net_pct, 1) +
+        (hedged ? ' · hedged' : ' · CHECK') + ')</td></tr>' : '') +
       orderRow(st, coin) +
       '</tbody></table></div>';
     html += '<div class="btnrow">' +
@@ -398,15 +479,15 @@
 
   function orderRow(st, coin) {
     var o = (st.orders || {})[coin];
-    if (!o) return '<tr><td class="l">Order in flight</td><td>none</td></tr>';
+    if (!o) return '<tr><td class="l">Order in flight</td><td colspan="2">none</td></tr>';
     var what = o.kind === 'enter' ? 'ENTERING' : o.kind === 'exit' ? (o.urgent ? 'CLOSING AT MARKET' : 'CLOSING')
              : o.kind.toUpperCase();
-    return '<tr><td class="l">Order in flight</td><td class="mini"><b>' + what + '</b> · slice ' + o.slice + ' of ' +
+    return '<tr><td class="l">Order in flight</td><td class="mini" colspan="2"><b>' + what + '</b> · slice ' + o.slice + ' of ' +
       o.slices + '</td></tr>' +
-      (o.resting_px ? '<tr><td class="l">Resting at OKX</td><td class="mini">' + o.side.toUpperCase() + ' ' +
+      (o.resting_px ? '<tr><td class="l">Resting at OKX</td><td class="mini" colspan="2">' + o.side.toUpperCase() + ' ' +
         num(o.resting_size, 6) + ' ' + coin + ' @ ' + num(o.resting_px, 2) + ' (post-only, follows the ' +
         (o.side === 'buy' ? 'bid' : 'ask') + ')</td></tr>' : '') +
-      '<tr><td class="l">Progress</td><td class="mini">' + num(o.done, 6) + ' of ' + num(o.target, 6) + ' ' + coin +
+      '<tr><td class="l">Progress</td><td class="mini" colspan="2">' + num(o.done, 6) + ' of ' + num(o.target, 6) + ' ' + coin +
       ' · perp short ' + num(o.hedged_contracts, 2) + ' contracts</td></tr>';
   }
 

@@ -124,3 +124,8 @@
 .sf .hint{font:11px var(--font);color:#666;white-space:normal}
 .offtag{background:#6a6a6a;color:#fff;font:700 9px var(--font);padding:1px 4px;border-radius:2px}
 .carry-settings .btnrow .b{font-size:13px;padding:6px 14px}
+.decide-what{font:13px var(--font);padding:2px 0}
+.decide-status{font:12px var(--font);padding:1px 0}
+.decide-status.ok{color:#1b6b30}.decide-status.no{color:#a02722;font-weight:700}.decide-status.off{color:#6a6a6a}
+.market-grid .decide-tab td{font:12px var(--font);text-align:left;white-space:normal}
+.market-grid .decide-tab td.l{width:90px;color:#555}
