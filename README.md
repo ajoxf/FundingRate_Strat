@@ -1,6 +1,7 @@
 # Nexus Carry — OKX funding-carry desk
 
-Status: **Phase 1, the data recorder.** It places no orders and has no route that could.
+Status: **built through Phase 4 (live execution).** The recorder runs in Supabase; paper mode runs from it.
+Live trading needs your keys in `.env`, starts with every coin OFF, and goes LIVE only when you type `LIVE BTC` / `LIVE ETH` on the desk.
 
 A delta-neutral funding-carry desk on OKX:
 - Hold spot and short the same quantity of the perpetual, and collect the funding.
@@ -66,3 +67,40 @@ It must pass before any commit.
 - The Deno tests of the recorder's parsing run when `deno` is installed (or `DENO=/path/to/deno`).
 - The store test against a real database runs when `RECORDER_TEST_URL` is set.
 - The browser tests run when Chromium is present.
+
+
+## Going live (runbook)
+
+Run these steps on your own machine. Keys go in `.env` only.
+
+1. **Sub-accounts.** Create one OKX sub-account for **carry**, and optionally a second for **trend**.
+   - Account mode: **multi-currency margin**.
+   - Position mode: **net**.
+   - Turn **autoLoan off**.
+   - API keys: Read + Trade only, never Withdraw, with your IP whitelisted.
+2. **Demo first.** Make a key under *Demo trading*. Set `OKX_DEMO_MODE=true` in `.env`, then run:
+   ```bash
+   python tools/okx_demo_check.py
+   ```
+   It checks the account, the fee tier and the startup sweep, enters about $20 of carry through the real executor, checks the hedge, closes both legs and reads the fills back. Every step must say PASS. It refuses to run on LIVE.
+3. **Run the desk on demo:**
+   ```bash
+   python start.py
+   ```
+   Then open http://127.0.0.1:8010.
+   - Every coin starts OFF.
+   - SIGNALS decides and sends nothing.
+   - LIVE asks you to type `LIVE BTC`.
+   - KILL turns everything OFF and closes at market.
+4. **Go live.** Put the LIVE key in `.env` with `OKX_DEMO_MODE=false`, start small, and scale after the fills and funding match the paper book.
+
+What is on by default, as approved:
+- the 5% account drawdown limit (mostly basis = freeze, otherwise flatten);
+- the 1% daily loss limit (freeze);
+- spot entry rests at the bid with the perp taken on each fill, at most 5 s apart;
+- the trend sleeve at 28-day, 0.15×.
+
+What ships OFF until you set it:
+- the margin-ratio alert and reduce levels;
+- the lost-hedge re-hedge;
+- the exit, scale and band rules.
