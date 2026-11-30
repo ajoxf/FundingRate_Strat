@@ -111,7 +111,14 @@ class OKXClient:
         return self.request('POST', path, body=body, private=private)
 
     def _http(self, method, path, params, body, private):
-        import requests                       # only needed against OKX itself
+        try:
+            import requests                   # only needed against OKX itself
+        except ImportError:
+            # Said as a refusal, so the desk shows "OKX could not be read"
+            # with the fix, instead of failing every screen refresh.
+            raise OKXError('the Python package "requests" is not installed: close the desk and '
+                           'run START-TRADING.bat (it installs what is missing), or run '
+                           '"pip install -r requirements.txt"')
         if private and not self.has_credentials:
             raise OKXError('no OKX API key saved for this account — enter '
                            'the key, secret and passphrase on the '

@@ -176,3 +176,42 @@ def test_the_launcher_runs_the_safety_tests_before_starting_and_stops_on_failure
 def test_the_desk_sits_clear_of_nexus_port():
     from carrydesk.webapp import DEFAULT_PORT
     assert DEFAULT_PORT == '8050' and DEFAULT_PORT != '8000'
+
+
+def test_every_package_the_desk_imports_is_in_requirements():
+    """The desk once shipped without `requests` in requirements.txt: the
+    tests (which use the simulated OKX) passed, and the first run against
+    real OKX failed on every request."""
+    import sys
+    stdlib = set(sys.stdlib_module_names)
+    names = {'dotenv': 'python-dotenv', 'psycopg': 'psycopg', 'flask': 'flask',
+             'requests': 'requests', 'werkzeug': 'flask', 'playwright': 'playwright'}
+    req = (ROOT / 'requirements.txt').read_text(encoding='utf-8').lower()
+    missing = set()
+    for p in PKG.rglob('*.py'):
+        for n in ast.walk(ast.parse(p.read_text(encoding='utf-8'))):
+            mods = ([a.name for a in n.names] if isinstance(n, ast.Import)
+                    else [n.module] if isinstance(n, ast.ImportFrom) and n.module and not n.level else [])
+            for m in mods:
+                top = m.split('.')[0]
+                if top in stdlib or top == 'carrydesk':
+                    continue
+                if names.get(top, top) not in req:
+                    missing.add(top)
+    assert missing == set(), f'imported but not in requirements.txt: {sorted(missing)}'
+
+
+def test_a_missing_requests_package_reads_as_unknown_not_a_crash(monkeypatch):
+    import builtins
+    from carrydesk.broker import CarryBroker
+    from carrydesk.okx_api import OKXClient
+    real_import = builtins.__import__
+
+    def no_requests(name, *a, **k):
+        if name == 'requests':
+            raise ImportError('No module named requests')
+        return real_import(name, *a, **k)
+    monkeypatch.setattr(builtins, '__import__', no_requests)
+    b = CarryBroker(OKXClient())
+    assert b.book('BTC-USDT') is None                      # unknown, not an exception
+    assert b.meta('BTC-USDT-SWAP') is None

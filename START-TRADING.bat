@@ -101,7 +101,7 @@ REM --- 3. Dependencies --------------------------------------------------
 echo   Checking dependencies...
 %PY% -m pip install --quiet --disable-pip-version-check --no-warn-script-location -r requirements.txt >nul 2>&1
 if errorlevel 1 (
-  %PY% -c "import flask, dotenv, psycopg" >nul 2>&1
+  %PY% -c "import flask, dotenv, psycopg, requests" >nul 2>&1
   if errorlevel 1 (
     echo   [X] The dependencies are not installed and could not be
     echo       fetched. Check this machine's internet connection and
