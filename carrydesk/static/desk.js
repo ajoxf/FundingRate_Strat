@@ -353,13 +353,27 @@
     html += '<div class="sec"><h4>Held by this desk</h4><table><tbody>' +
       '<tr><td class="l">Spot</td><td class="mini">' + num(h.spot, 6) + ' ' + coin + '</td></tr>' +
       '<tr><td class="l">Perp short</td><td class="mini">' + num(h.contracts, 2) + ' contracts</td></tr>' +
-      '<tr><td class="l">Order in flight</td><td>' + esc((st.working || {})[coin] || 'none') + '</td></tr>' +
+      orderRow(st, coin) +
       '</tbody></table></div>';
     html += '<div class="btnrow">' +
       (mode === 'LIVE' ? '' : '<span class="b blue" data-act="enter">Enter (manual)…</span>') +
       '<span class="b red" data-act="exit">Close both legs</span>' +
       '<span class="b dark" data-act="exit-now">Close at market</span></div>';
     g.innerHTML = html;
+  }
+
+  function orderRow(st, coin) {
+    var o = (st.orders || {})[coin];
+    if (!o) return '<tr><td class="l">Order in flight</td><td>none</td></tr>';
+    var what = o.kind === 'enter' ? 'ENTERING' : o.kind === 'exit' ? (o.urgent ? 'CLOSING AT MARKET' : 'CLOSING')
+             : o.kind.toUpperCase();
+    return '<tr><td class="l">Order in flight</td><td class="mini"><b>' + what + '</b> · slice ' + o.slice + ' of ' +
+      o.slices + '</td></tr>' +
+      (o.resting_px ? '<tr><td class="l">Resting at OKX</td><td class="mini">' + o.side.toUpperCase() + ' ' +
+        num(o.resting_size, 6) + ' ' + coin + ' @ ' + num(o.resting_px, 2) + ' (post-only, follows the ' +
+        (o.side === 'buy' ? 'bid' : 'ask') + ')</td></tr>' : '') +
+      '<tr><td class="l">Progress</td><td class="mini">' + num(o.done, 6) + ' of ' + num(o.target, 6) + ' ' + coin +
+      ' · perp short ' + num(o.hedged_contracts, 2) + ' contracts</td></tr>';
   }
 
   function paperNote(coin) {

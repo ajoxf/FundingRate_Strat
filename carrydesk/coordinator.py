@@ -358,6 +358,15 @@ class Coordinator:
 
     # -- what the screen shows -------------------------------------------------
 
+    def _order_view(self, coin, w):
+        """The work in flight on one coin, as the trader should see it."""
+        o = w.order or {}
+        return {'kind': w.kind, 'urgent': w.urgent, 'slice': w.slice_no, 'slices': self.executor.cfg.slices,
+                'side': 'buy' if w.kind == 'enter' else 'sell', 'resting_px': o.get('px'),
+                'resting_size': o.get('size'), 'target': w.target, 'done': w.gross,
+                'hedged_contracts': self.book.contracts(coin)}
+
+
     def status(self):
         with self.lock:
             return {
@@ -367,5 +376,7 @@ class Coordinator:
                 'holdings': self.book.holdings(),
                 'trend_holdings': self.trend_book.holdings() if self.trend_book else {},
                 'working': {c: w.state for c, w in self.executor.works.items()},
+                'orders': {c: self._order_view(c, w) for c, w in self.executor.works.items()
+                           if w.state == 'working'},
                 'signals': self.signals[-50:], 'alerts': self._alerts[-50:],
             }
