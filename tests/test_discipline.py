@@ -18,7 +18,11 @@ NEXUS_LADDER_CSS = '92b30a1beaac45c4ddc136c042e6dc7fe7eba0e396b6eed827e46dce79f5
 
 
 def test_the_ladder_and_window_theme_is_nexus_byte_for_byte():
-    got = hashlib.sha256((PKG / 'static' / 'ladder.css').read_bytes()).hexdigest()
+    # Git on Windows may check text out with CRLF line endings: that is not
+    # a style change, so line endings are compared as LF. Every other byte
+    # must match. (.gitattributes also asks git to leave CSS untouched.)
+    raw = (PKG / 'static' / 'ladder.css').read_bytes().replace(b'\r\n', b'\n')
+    got = hashlib.sha256(raw).hexdigest()
     assert got == NEXUS_LADDER_CSS
 
 
@@ -40,9 +44,9 @@ MONEY_PATHS = re.compile(r'/api/v5/(asset/transfer|asset/withdrawal|account/set-
 def test_only_the_broker_names_an_order_endpoint_and_nothing_moves_money():
     hits = [f'{p.relative_to(ROOT)}: {m.group(0)}'
             for p in _sources() for m in ORDER_PATHS.finditer(p.read_text(encoding='utf-8'))
-            if str(p.relative_to(ROOT)) not in ORDER_ENDPOINT_FILES]
+            if p.relative_to(ROOT).as_posix() not in ORDER_ENDPOINT_FILES]
     assert hits == []
-    money = [str(p.relative_to(ROOT)) for p in _sources() if MONEY_PATHS.search(p.read_text(encoding='utf-8'))]
+    money = [p.relative_to(ROOT).as_posix() for p in _sources() if MONEY_PATHS.search(p.read_text(encoding='utf-8'))]
     assert money == [], 'no transfer, withdrawal or account-setting call, ever'
 
 
@@ -64,7 +68,7 @@ def _verb_calls(path):
 def test_only_the_executor_places_amends_or_cancels_an_order():
     bad = {}
     for p in PKG.rglob('*.py'):
-        rel = str(p.relative_to(ROOT))
+        rel = p.relative_to(ROOT).as_posix()
         extra = _verb_calls(p) - MAY_CALL.get(rel, set())
         if extra:
             bad[rel] = sorted(extra)
@@ -135,7 +139,7 @@ def test_no_credential_is_written_into_code_or_config():
              if p.is_file() and '.git' not in p.parts and p.suffix in
              {'.py', '.js', '.ts', '.sql', '.md', '.json', '.html', '.example', '.txt'}
              and 'tests' not in p.parts]
-    hits = [str(p.relative_to(ROOT)) for p in files if SECRET_SHAPES.search(p.read_text(encoding='utf-8'))]
+    hits = [p.relative_to(ROOT).as_posix() for p in files if SECRET_SHAPES.search(p.read_text(encoding='utf-8'))]
     assert hits == []
 
 
