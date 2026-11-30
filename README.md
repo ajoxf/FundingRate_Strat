@@ -8,7 +8,7 @@ A delta-neutral funding-carry desk on OKX:
 - BTC and ETH are traded. Ten more coins are recorded only.
 - A trend sleeve on its own sub-account comes later, with its own on/off switch, off by default.
 
-The design and every decision are in [`docs/PHASE0_DESIGN.md`](docs/PHASE0_DESIGN.md).
+The design and every decision are in [`docs/PHASE0_DESIGN.md`](docs/PHASE0_DESIGN.md). **Traders: start with [`docs/TRADER_GUIDE.md`](docs/TRADER_GUIDE.md).**
 
 ## What runs where
 
