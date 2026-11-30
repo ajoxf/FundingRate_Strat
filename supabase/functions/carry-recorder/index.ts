@@ -11,7 +11,7 @@ import postgres from "npm:postgres@3.4.5";
 import {
   advance, type Coin, jobsFor, minuteBucket, OKX, OkxError, pageRequest,
   parseBook, parseCandles, parseFundingHistory, parsePerps, pool, retryable,
-  type Series, settlementsDue, unwrap,
+  recentRequest, type Series, seriesFor, settlementsDue, topUpDue, unwrap,
 } from "./okx.ts";
 
 const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { prepare: false, max: 2 });
@@ -110,6 +110,27 @@ async function minute() {
     }
   }
   counts.funding = settled;
+
+  // Keep the hourly candles current after the backfill (paper mode and
+  // the trend sleeve read them). Twice an hour; the upsert is idempotent.
+  if (topUpDue(Date.now())) {
+    const jobs = universe.flatMap((c) => seriesFor(c));
+    const rows = (await pool(jobs, 4, async ([series, inst]) => {
+      try {
+        return parseCandles(inst, series, "1H", await okx(recentRequest(series, inst)));
+      } catch (e) {
+        errors.push(errorText(e, `candles ${series} ${inst}`));
+        return [];
+      }
+    })).flat();
+    if (rows.length) {
+      await sql`insert into recorder.candle ${sql(rows as any[])}
+                on conflict (inst_id, series, bar, ts) do update
+                set o = excluded.o, h = excluded.h, l = excluded.l, c = excluded.c,
+                    vol_quote = excluded.vol_quote, confirmed = excluded.confirmed`;
+    }
+    counts.candle = rows.length;
+  }
   return { counts, errors, ok: errors.length === 0 };
 }
 

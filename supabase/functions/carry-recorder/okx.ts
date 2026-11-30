@@ -264,6 +264,29 @@ export function pageRequest(job: string, cursorMs: number | null): string {
   return `${CANDLE_PATH[series as Series]}?instId=${instId}&bar=${bar}&limit=100${after}`;
 }
 
+const RECENT_PATH: Record<Series, string> = {
+  spot: "/api/v5/market/candles",
+  perp: "/api/v5/market/candles",
+  index: "/api/v5/market/index-candles",
+  mark: "/api/v5/market/mark-price-candles",
+};
+
+/** The newest few hourly candles of one series (the live top-up). */
+export function recentRequest(series: Series, instId: string, bar = "1H", limit = 3): string {
+  return `${RECENT_PATH[series]}?instId=${instId}&bar=${bar}&limit=${limit}`;
+}
+
+/** The four series to keep current for one coin. */
+export function seriesFor(c: Coin): [Series, string][] {
+  return [["spot", c.spot_id], ["perp", c.swap_id], ["index", c.index_id], ["mark", c.swap_id]];
+}
+
+/** Top up the hourly candles at these minutes past each hour. */
+export function topUpDue(nowMs: number): boolean {
+  const m = new Date(nowMs).getUTCMinutes();
+  return m === 2 || m === 7;
+}
+
 /** Where a job stands after one page: the new cursor (oldest ts on the
  *  page) and whether it is finished (empty page, or past stop_ms). */
 export function advance(

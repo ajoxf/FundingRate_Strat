@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertThrows } from "jsr:@std/assert@1";
 import {
-  advance, BACKFILL_FROM_MS, jobsFor, minuteBucket, num, OkxError, pageRequest,
+  advance, BACKFILL_FROM_MS, jobsFor, recentRequest, seriesFor, topUpDue, minuteBucket, num, OkxError, pageRequest,
   parseBook, parseCandles, parseFundingHistory, parsePerps, retryable,
   settlementsDue, unwrap,
 } from "./okx.ts";
@@ -122,4 +122,13 @@ Deno.test("a job finishes on an empty page or once past its stop", () => {
   assertEquals(advance(null, 100), { cursor_ms: null, done: true });
   assertEquals(advance(50, 100), { cursor_ms: 50, done: true });
   assertEquals(advance(500, 100), { cursor_ms: 500, done: false });
+});
+
+Deno.test("the live top-up asks for the newest candles of every series, twice an hour", () => {
+  assertEquals(recentRequest("mark", "BTC-USDT-SWAP"),
+    "/api/v5/market/mark-price-candles?instId=BTC-USDT-SWAP&bar=1H&limit=3");
+  assertEquals(seriesFor(BTC).map(([s]) => s), ["spot", "perp", "index", "mark"]);
+  assert(topUpDue(Date.parse("2026-11-30T10:02:30Z")));
+  assert(topUpDue(Date.parse("2026-11-30T10:07:00Z")));
+  assert(!topUpDue(Date.parse("2026-11-30T10:03:00Z")));
 });
