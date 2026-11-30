@@ -69,6 +69,10 @@ Portfolio margin is more efficient, but its risk-unit maths is harder to monitor
 - Worked cost: a round trip on standard fees is 2 × (8 bp spot + 5 bp perp taker) ≈ 26 bp. At −1 bp per 8h, it takes about 26 settlements (about 9 days) of negative funding to cost one round trip. A trailing "N negative settlements" rule usually exits after the damage and pays 26 bp to re-enter. Phase 2 prices this against the real series.
 
 ### 4.2 Basis blow-out
+- **Direction (correcting the brief).** For long spot / short perp, P&L from prices = −quantity × change in (perp − spot).
+  - A crash in which the perp trades far *below* spot is a mark-to-market **gain**, not a loss.
+  - The loss comes when the perp trades far *above* spot: a short squeeze or euphoric rally. That is also when the short perp's margin is most stretched, so the two risks arrive together.
+  - Entering at a negative basis (perp below spot, as today, about −4 bp) is a small cost if the basis converges back to zero.
 - The basis loss is mark-to-market only while both legs are held. It realises only if we are *forced* out.
 - So the design avoids forced exits:
   - a margin buffer sized for the spike test;
