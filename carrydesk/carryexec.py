@@ -55,6 +55,7 @@ class Work:
     naked_since: float = None
     failures: int = 0
     state: str = 'working'          # 'working' | 'done' | 'failed'
+    cap: float = None               # this work's own leg cap (re-hedge: 60 s)
     notes: list = field(default_factory=list)
 
 
@@ -79,6 +80,18 @@ class Executor:
         self.works[coin] = Work('enter', coin, spot, perp, coin_qty)
         return True
 
+    def start_rehedge(self, coin, spot, perp, cap_sec=60.0):
+        """Lost hedge: short what the spot is missing; if that has not
+        worked within cap_sec, sell the unhedged spot. Only the
+        reconciler starts this, and only with the rule switched on."""
+        if self.busy(coin):
+            return False
+        w = Work('rehedge', coin, spot, perp, 0.0)
+        w.cap = cap_sec
+        w.naked_since = self.clock()
+        self.works[coin] = w
+        return True
+
     def start_exit(self, coin, spot, perp, coin_qty=None, urgent=False):
         """Sell `coin_qty` (default: all this desk holds) and buy back the
         matching contracts. An urgent exit replaces any work in flight."""
@@ -101,6 +114,10 @@ class Executor:
             try:
                 if w.kind == 'enter':
                     self._step_enter(w)
+                elif w.kind == 'rehedge':
+                    self._hedge(w, self.clock())
+                    if w.state == 'working' and w.naked_since is None:
+                        w.state = 'done'
                 else:
                     self._step_exit(w)
             except OKXError as e:            # in OKX's words, never swallowed
@@ -208,8 +225,9 @@ class Executor:
             w.failures += 1
             w.notes.append(str(e))
             self.alert('hedge refused', f'{w.coin}: {e}')
-        if w.naked_since is not None and (now - w.naked_since > self.cfg.leg_gap_sec
-                                          or w.failures >= self.cfg.max_failures):
+        cap = w.cap if w.cap is not None else self.cfg.leg_gap_sec
+        if w.naked_since is not None and (now - w.naked_since > cap
+                                          or (w.cap is None and w.failures >= self.cfg.max_failures)):
             self._unwind_naked(w)
 
     def _unwind_naked(self, w):
