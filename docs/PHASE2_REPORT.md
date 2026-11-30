@@ -108,15 +108,15 @@ Always-on with funding estimated from perp vs spot close: in-sample 9.79%, out-o
 | trend 42d · 0.20x | 16.63% | 1.85 | 4.76% | 16.21% | 2.30 | 2.73% | $3,456 / $4,149 | $-284 / $-42 |
 | trend 42d · 0.25x | 17.92% | 1.61 | 5.97% | 19.43% | 2.19 | 3.45% | $4,287 / $5,209 | $-354 / $-53 |
 
-Chosen in-sample (best Sharpe with in-sample max DD ≤ 3.5%, leaving room under the 5% limit): **trend 21d · 0.10x**. Deflated Sharpe across 12 variants: **0.990**. Trend longs PAY funding and shorts receive it; that is included.
+**Used: trend 28d · 0.15x** — the trader's choice, made after seeing the out-of-sample results, so its out-of-sample figures are no longer an independent test. The in-sample rule (best Sharpe with in-sample max DD ≤ 3.5%) picked **trend 21d · 0.10x**, which faded out of sample. Deflated Sharpe of the used variant across all 12 tried: **0.860**. Trend longs PAY funding and shorts receive it; that is included.
 
 ## 4. Scorecard
 
-| Test | Carry (always-on) | Carry + trend (chosen) |
+| Test | Carry (always-on) | Carry + trend 28d · 0.15x |
 |---|---|---|
-| Sharpe ≥ 1 out of sample | ✅ 15.27 | ✅ 1.59 |
-| Max drawdown within 5% | ✅ 0.03% | ✅ 3.55% |
-| Net after fees clearly positive (t-stat of daily mean) | ✅ 3.93%, t=12.46 | ❌ 6.15%, t=1.30 |
+| Sharpe ≥ 1 out of sample | ✅ 15.27 | ✅ 2.51 |
+| Max drawdown within 5% | ✅ 0.03% | ✅ 1.83% |
+| Net after fees clearly positive (t-stat of daily mean) | ✅ 3.93%, t=12.46 | ✅ 13.21%, t=2.05 |
 | Enough settlements behind it | real: 95 days × 3 per coin; earlier: estimate | same |
 
 ## 5. Slippage from the recorded books

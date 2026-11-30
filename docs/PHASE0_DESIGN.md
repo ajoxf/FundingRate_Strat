@@ -283,3 +283,8 @@ I assume you mean the current desk (Q13).
 - It is off by default, off after every restart, and confirmed every time LIVE is switched on.
 - With Trend off, the desk is carry-only. The trend sub-account takes no new orders, but closes always work.
 - Turning it off asks what to do with an open trend position: flatten it, or hold it and stop adding.
+
+### Trend sleeve setting (decided 2026-11-30)
+- **28-day look-back at 0.15× capital** (gross perp notional), equal-volatility sizing, weekly rebalance.
+- This is the trader's choice, made after the Phase 2 results. The in-sample rule had picked 21-day at 0.10×, which faded out of sample.
+- Its out-of-sample figures are therefore no longer an independent test. Paper mode (Phase 3) is the next clean check.

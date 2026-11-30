@@ -34,6 +34,10 @@ BRIEF = {'BTC': (0.000227, 0.40), 'ETH': (0.000316, 0.60), 'pooled': (0.00027, 0
 
 CARRY_GRID = [CarryConfig(exit_n=e, scale_lookback=s, band=b)
               for e, s, b in itertools.product((None, 3, 6, 9), (None, 21), (None, 0.10, 0.25))]
+#: The trader's choice (2026-11-30), made after seeing the out-of-sample
+#: results: 28-day look-back at 0.15x capital. The in-sample rule's pick
+#: is still computed and reported beside it.
+TREND_CHOICE = TrendConfig(lookback_days=28, size=0.15)
 TREND_GRID = [TrendConfig(lookback_days=l, size=k)
               for l, k in itertools.product((21, 28, 42), (0.10, 0.15, 0.20, 0.25))]
 
@@ -237,8 +241,10 @@ def render(r):
           f"${x['IS']['trend_split']['trend_price']:,.0f} / ${x['OOS']['trend_split']['trend_price']:,.0f} | "
           f"${x['IS']['trend_split']['trend_funding']:,.0f} / ${x['OOS']['trend_split']['trend_funding']:,.0f} |")
     a('')
-    a(f"Chosen in-sample (best Sharpe with in-sample max DD ≤ 3.5%, leaving room under the 5% limit): "
-      f"**{t['chosen']}**. Deflated Sharpe across {t['k']} variants: **{num(t['deflated_sharpe_IS'], 3)}**. "
+    a(f"**Used: {t['chosen']}** — the trader's choice, made after seeing the out-of-sample results, so its "
+      'out-of-sample figures are no longer an independent test. The in-sample rule (best Sharpe with in-sample '
+      f"max DD ≤ 3.5%) picked **{t['rule_chosen']}**, which faded out of sample. "
+      f"Deflated Sharpe of the used variant across all {t['k']} tried: **{num(t['deflated_sharpe_IS'], 3)}**. "
       'Trend longs PAY funding and shorts receive it; that is included.')
     a('')
     a('## 4. Scorecard')
@@ -247,7 +253,7 @@ def render(r):
     tc = next(x for x in t['variants'] if x['label'] == t['chosen'])['OOS']['summary']
     def mark(ok):
         return '✅' if ok else '❌'
-    a('| Test | Carry (always-on) | Carry + trend (chosen) |')
+    a(f"| Test | Carry (always-on) | Carry + {t['chosen']} |")
     a('|---|---|---|')
     a(f"| Sharpe ≥ 1 out of sample | {mark(vo['sharpe'] >= 1)} {num(vo['sharpe'])} | {mark(tc['sharpe'] >= 1)} {num(tc['sharpe'])} |")
     a(f"| Max drawdown within 5% | {mark(vo['max_drawdown'] <= 0.05)} {pct(vo['max_drawdown'])} | {mark(tc['max_drawdown'] <= 0.05)} {pct(tc['max_drawdown'])} |")
@@ -323,7 +329,8 @@ def main():
                  for w in ('IS', 'OOS')}
             tfam.append((tcfg, r))
         ok = [x for x in tfam if x[1]['IS']['summary']['max_drawdown'] <= 0.035] or tfam
-        tchosen = max(ok, key=lambda x: x[1]['IS']['summary']['sharpe'] or -1e9)
+        rule = max(ok, key=lambda x: x[1]['IS']['summary']['sharpe'] or -1e9)
+        tchosen = next(x for x in tfam if x[0] == TREND_CHOICE)
         t_is_rets = perf.daily_returns([x['equity'] for x in tchosen[1]['IS']['rows']])
         results['trend'][costs.name] = {
             'variants': [{'label': c.label(), **{w: {'summary': r[w]['summary'],
@@ -331,6 +338,7 @@ def main():
                                                       'trades': r[w]['trades']}
                                                   for w in ('IS', 'OOS')}} for c, r in tfam],
             'chosen': tchosen[0].label(),
+            'rule_chosen': rule[0].label(),
             'deflated_sharpe_IS': perf.deflated_sharpe(
                 t_is_rets, [daily_sr(r['IS']['rows']) for _, r in tfam]),
             'k': len(tfam),
