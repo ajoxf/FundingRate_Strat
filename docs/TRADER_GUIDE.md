@@ -41,6 +41,9 @@ Leave the black window open while you want the desk running.
 
 ## The screen
 
+- **Full screen:** the □ button on any window, or double-click its title bar. Again puts it back. The taskbar, with **KILL ALL**, always stays visible.
+- **Text size:** **A− / A+** on the taskbar, remembered on this PC.
+
 - **Carry Algo · BTC** and **Carry Algo · ETH**, one window per coin:
   - **OFF / SIGNALS / LIVE**: see the next section.
   - **Last decision**: what the Algo decided at the last settlement (enter, hold, exit or resize) and why, and whether it was **sent**, **not sent** (SIGNALS) or **withheld** (with the reason, e.g. "frozen: prices stale").

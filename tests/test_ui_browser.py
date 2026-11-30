@@ -220,3 +220,18 @@ def test_the_save_and_test_buttons_line_up_in_every_section(desk):
     assert len(xs) == 5 and len(set(xs)) == 1, xs
     assert len(ts) == 4 and len(set(ts)) == 1, ts
     page.click('.carry-exchanges .winbtn.close')
+
+
+def test_full_screen_never_covers_the_kill_button(desk):
+    page, store = desk
+    load(page)
+    page.evaluate('() => window.CarryDesk.openExchanges()')
+    page.wait_for_selector('.carry-exchanges.maximized')
+    win = page.eval_on_selector('.carry-exchanges', 'e => e.getBoundingClientRect().bottom')
+    bar = page.eval_on_selector('#taskbar', 'e => e.getBoundingClientRect().top')
+    assert win <= bar
+    assert page.locator('#taskbar [data-act=kill]').is_visible()
+    page.click('#zoom-in')
+    assert page.inner_text('#zoom-level') == '115%'
+    page.click('#zoom-out')
+    page.click('.carry-exchanges .winbtn.close')

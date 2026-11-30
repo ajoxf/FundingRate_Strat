@@ -65,18 +65,47 @@
     node.innerHTML =
       '<div class="titlebar"><span class="swatch"></span>' +
       '<span class="title">' + esc(spec.title) + '</span>' +
-      '<span class="winbtns"><button class="winbtn close" title="Close">&times;</button></span></div>' +
+      '<span class="winbtns"><button class="winbtn max" title="Full screen (double-click the title bar)">&#9633;</button>' +
+      '<button class="winbtn close" title="Close">&times;</button></span></div>' +
       '<div class="grid"></div>';
     node.querySelector('.close').addEventListener('click', function () { toggle(spec.id, false); });
+    node.querySelector('.max').addEventListener('click', function () { maximise(node); });
+    node.querySelector('.titlebar').addEventListener('dblclick', function (e) {
+      if (!e.target.closest('button')) maximise(node);
+    });
     drag(node);
     el('desktop').appendChild(node);
     return node;
   }
 
+  // Full screen: the window fills the desktop above the taskbar, on top of
+  // the others; again (or double-click the title bar) puts it back.
+  function maximise(node) {
+    var on = !node.classList.contains('maximized');
+    document.querySelectorAll('.window.maximized').forEach(function (w) { w.classList.remove('maximized'); });
+    // Stop above the taskbar (KILL ALL must always be on screen).
+    document.documentElement.style.setProperty('--taskbar-h', (el('taskbar').offsetHeight + 4) + 'px');
+    node.classList.toggle('maximized', on);
+    node.querySelector('.max').innerHTML = on ? '&#10697;' : '&#9633;';
+    node.querySelector('.max').title = on ? 'Back to its size' : 'Full screen (double-click the title bar)';
+  }
+
+  // Text size for the whole desk, remembered on this PC (A- / A+).
+  var ZOOMS = [1, 1.15, 1.3, 1.5, 1.75];
+  function setZoom(i) {
+    i = Math.max(0, Math.min(ZOOMS.length - 1, i));
+    el('desktop').style.zoom = ZOOMS[i];
+    el('zoom-level').textContent = Math.round(ZOOMS[i] * 100) + '%';
+    try { localStorage.setItem('carry-zoom', String(i)); } catch (e) { /* private window: not kept */ }
+    return i;
+  }
+  var zoomAt = 0;
+  try { zoomAt = Number(localStorage.getItem('carry-zoom') || 0) || 0; } catch (e) { zoomAt = 0; }
+
   function drag(node) {
     var bar = node.querySelector('.titlebar');
     bar.addEventListener('mousedown', function (e) {
-      if (e.target.closest('button')) return;
+      if (e.target.closest('button') || node.classList.contains('maximized')) return;
       var x0 = e.clientX - node.offsetLeft, y0 = e.clientY - node.offsetTop;
       node.classList.add('dragging');
       function move(ev) {
@@ -123,6 +152,9 @@
     });
     el('tidy').addEventListener('click', tidy);
     el('open-exchanges').addEventListener('click', openExchanges);
+    zoomAt = setZoom(zoomAt);
+    el('zoom-out').addEventListener('click', function () { zoomAt = setZoom(zoomAt - 1); });
+    el('zoom-in').addEventListener('click', function () { zoomAt = setZoom(zoomAt + 1); });
   }
 
   // -- rendering ----------------------------------------------------------
@@ -526,6 +558,8 @@
 
   function openExchanges() {
     toggle('exchanges', true);
+    var node = document.querySelector('[data-panel="exchanges"]');
+    if (!node.classList.contains('maximized')) maximise(node);   // full screen: easy to read
     fetch('/api/settings', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(renderExchanges);
   }
 
